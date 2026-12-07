@@ -356,8 +356,154 @@ main {
 }
 
 .message .content {
-  white-space:pre-wrap;
+  white-space:normal;
   overflow-wrap:anywhere;
+}
+
+.md-p,.formatted-block,.question-prompt {
+  margin:0 0 .65rem;
+  overflow-wrap:anywhere;
+}
+
+.md-p:last-child,.formatted-block:last-child,.md-list:last-child,.code-block:last-child,.math-block:last-child {
+  margin-bottom:0;
+}
+
+.md-heading {
+  font-size:1rem;
+  font-weight:700;
+  margin:.9rem 0 .4rem;
+}
+
+.md-heading:first-child {
+  margin-top:0;
+}
+
+.md-list {
+  margin:0 0 .7rem;
+  padding-left:1.35rem;
+}
+
+.md-list li {
+  margin:.22rem 0;
+}
+
+.inline-code {
+  font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  font-size:.88em;
+  background:#e9eff4;
+  border-radius:4px;
+  padding:.1rem .35rem;
+}
+
+.code-block {
+  font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  font-size:.86rem;
+  line-height:1.45;
+  background:#f4f7f9;
+  border:1px solid #dce4ea;
+  border-radius:8px;
+  padding:.75rem .9rem;
+  margin:.5rem 0 .75rem;
+  overflow-x:auto;
+  white-space:pre-wrap;
+}
+
+.math {
+  font-family:"Cambria Math","STIX Two Math",Georgia,"Times New Roman",serif;
+  font-size:1.05em;
+  line-height:1.25;
+  white-space:nowrap;
+}
+
+.math-var {
+  font-style:italic;
+}
+
+.math-fn,.math-text,.math-sym,.math-op {
+  font-style:normal;
+}
+
+.math-fn {
+  margin:0 .16em;
+}
+
+.math-fn:first-child {
+  margin-left:0;
+}
+
+.math-bold {
+  font-weight:700;
+  font-style:normal;
+}
+
+.math-space {
+  display:inline-block;
+  width:.75em;
+}
+
+.math-block {
+  margin:.65rem 0;
+  padding:.45rem .6rem;
+  text-align:center;
+  overflow-x:auto;
+}
+
+.math-display {
+  font-size:1.15em;
+}
+
+.math-frac {
+  display:inline-flex;
+  flex-direction:column;
+  align-items:center;
+  vertical-align:middle;
+  margin:0 .18em;
+  font-size:.9em;
+  line-height:1.1;
+}
+
+.math-num {
+  border-bottom:1px solid currentColor;
+  padding:0 .2em .12em;
+}
+
+.math-den {
+  padding:.12em .2em 0;
+}
+
+.math-sqrt {
+  display:inline-flex;
+  align-items:baseline;
+}
+
+.math-root-index {
+  font-size:.65em;
+  margin-right:-.15em;
+}
+
+.math-rad {
+  font-size:1.05em;
+}
+
+.math-radicand {
+  border-top:1px solid currentColor;
+  padding:0 .15em;
+}
+
+.math-sup,.math-sub {
+  font-size:.74em;
+  line-height:0;
+  position:relative;
+  vertical-align:baseline;
+}
+
+.math-sup {
+  top:-.45em;
+}
+
+.math-sub {
+  bottom:-.22em;
 }
 
 .message.student {
@@ -398,7 +544,7 @@ main {
   gap:.55rem;
 }
 
-.practice-panel p {
+.practice-panel p,.question-prompt,.feedback {
   font-size:.95rem;
 }
 

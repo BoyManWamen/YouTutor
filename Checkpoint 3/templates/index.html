@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>YouTutor</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+  <script src="{{ url_for('static', filename='format.js') }}" defer></script>
   <script src="{{ url_for('static', filename='app.js') }}" defer></script>
 </head>
 <body>
@@ -75,13 +76,13 @@
               <form id="practice-form">
                 <label for="question-select">Question</label>
                 <select id="question-select" required></select>
-                <p id="question-prompt"></p>
+                <div id="question-prompt" class="question-prompt"></div>
                 <label for="response">Your answer</label>
                 <textarea id="response" rows="4" maxlength="4000" required></textarea>
                 <button id="submit-answer" type="submit">Submit answer</button>
               </form>
               <p id="practice-unavailable" class="muted" hidden></p>
-              <p id="practice-feedback" class="feedback" role="status"></p>
+              <div id="practice-feedback" class="feedback" role="status"></div>
               <h2>Saved attempts</h2>
               <div id="attempt-list"></div>
             </aside>

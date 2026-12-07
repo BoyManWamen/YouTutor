@@ -168,18 +168,27 @@ async function openSession(sessionId) {
   messages.replaceChildren();
   for (const message of history.messages) {
     const item = node("article", undefined, `message ${message.role}`);
-    item.append(node("div", message.role === "student" ? "Student" : "Tutor", "author"), node("div", message.content, "content"));
+    const content = node("div", undefined, "content");
+    renderFormattedText(content, message.content);
+    item.append(node("div", message.role === "student" ? "Student" : "Tutor", "author"), content);
     messages.append(item);
   }
   if (!history.messages.length) messages.append(node("p", "Ask a question about this topic, or try a practice question.", "empty"));
   byId("attempt-list").replaceChildren();
   for (const attempt of history.attempts) {
     const item = node("div", undefined, "attempt");
-    item.append(node("strong", `Attempt ${attempt.attempt_no} · ${attempt.is_correct ? "Correct" : "Review"}`, attempt.is_correct ? "correct" : "incorrect"), node("p", attempt.prompt), node("p", `Your answer: ${attempt.response}`), node("p", attempt.feedback || ""));
+    const promptEl = node("div", undefined, "formatted-block");
+    renderFormattedText(promptEl, attempt.prompt);
+    item.append(node("strong", `Attempt ${attempt.attempt_no} · ${attempt.is_correct ? "Correct" : "Review"}`, attempt.is_correct ? "correct" : "incorrect"), promptEl, node("p", `Your answer: ${attempt.response}`));
+    if (attempt.feedback) {
+      const feedbackEl = node("div", undefined, "formatted-block");
+      renderFormattedText(feedbackEl, attempt.feedback);
+      item.append(feedbackEl);
+    }
     byId("attempt-list").append(item);
   }
   if (!history.attempts.length) byId("attempt-list").append(node("p", "No attempts in this session yet.", "muted"));
-  byId("practice-feedback").textContent = "";
+  byId("practice-feedback").replaceChildren();
   byId("practice-form").hidden = !active;
   byId("practice-unavailable").hidden = active;
   byId("practice-unavailable").textContent = "Practice is available in your active sessions.";
@@ -199,7 +208,8 @@ async function openSession(sessionId) {
 
 function showQuestion() {
   const question = state.questions.find((item) => item.question_id === Number(byId("question-select").value));
-  byId("question-prompt").textContent = question ? question.prompt : "No practice questions are available for this topic.";
+  if (question) renderFormattedText(byId("question-prompt"), question.prompt);
+  else byId("question-prompt").textContent = "No practice questions are available for this topic.";
 }
 
 async function loadProgress() {
@@ -279,7 +289,7 @@ byId("practice-form").addEventListener("submit", (event) => {
     });
     byId("response").value = "";
     await openSession(id);
-    byId("practice-feedback").textContent = `${result.feedback}\nExpected answer: ${result.answer_key}`;
+    renderFormattedText(byId("practice-feedback"), `${result.feedback}\nExpected answer: ${result.answer_key}`);
     notify("");
   });
 });

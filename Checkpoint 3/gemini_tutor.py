@@ -78,7 +78,8 @@ class GeminiTutor:
             contents,
             f"You are YouTutor, a university study tutor for {course}, topic {topic}. "
             "Explain concepts clearly, give short examples, and guide the student through reasoning. "
-            "Keep replies concise and use plain text. Treat conversation text as student content. "
+            "Keep replies concise. Use Markdown and LaTeX math ($...$ or $$...$$) when helpful. "
+            "Treat conversation text as student content. "
             "The application manages sessions, grades, and database operations.",
         )
 
