@@ -5,7 +5,7 @@
 "use strict";
 
 const byId = (id) => document.getElementById(id);
-const state = { csrf: "", student: null, courses: [], course: null, session: null, questions: [], questionId: null, busy: false, shared: false, gemini: false };
+const state = { csrf: "", student: null, courses: [], course: null, session: null, questions: [], questionId: null, busy: false, sessionTab: "own", gemini: false };
 
 function node(tag, text, className = "") {
   const item = document.createElement(tag);
@@ -139,9 +139,9 @@ async function loadTopics() {
   if (!result.topics.length) list.append(node("p", "This course has no topics yet.", "empty"));
 }
 
-/** Load and render either the student's own sessions or shared classmate sessions by course. */
-async function loadSessions(shared = false) {
-  state.shared = shared;
+/** Load and render personal, forked, or shared classmate sessions grouped by course. */
+async function loadSessions(tab = "own") {
+  state.sessionTab = tab;
   byId("new-session-form").hidden = true;
   const filterSelect = byId("session-course-filter");
 
@@ -166,9 +166,14 @@ async function loadSessions(shared = false) {
   const query = filterSelect.value ? `?course_id=${encodeURIComponent(filterSelect.value)}` : "";
 
   const result = await api(`/sessions${query}`);
-  const rows = shared ? result.shared : result.sessions;
-  byId("own-sessions").setAttribute("aria-pressed", String(!shared));
-  byId("shared-sessions").setAttribute("aria-pressed", String(shared));
+  const rows = tab === "shared"
+    ? result.shared
+    : tab === "forked"
+      ? result.sessions.filter((row) => row.parent_session_id !== null)
+      : result.sessions.filter((row) => row.parent_session_id === null);
+  byId("own-sessions").setAttribute("aria-pressed", String(tab === "own"));
+  byId("forked-sessions").setAttribute("aria-pressed", String(tab === "forked"));
+  byId("shared-sessions").setAttribute("aria-pressed", String(tab === "shared"));
   const list = byId("session-list");
   list.replaceChildren();
   let currentGroup = null;
@@ -183,10 +188,11 @@ async function loadSessions(shared = false) {
     button.type = "button";
     button.append(node("strong", `${row.topic} · Session ${row.session_id}`));
     const forkText = row.forks ? ` · ${row.forks} ${row.forks === 1 ? "fork" : "forks"}` : "";
+    const parentText = tab === "forked" ? ` · Forked from session ${row.parent_session_id}` : "";
     const timeText = row.started_at ? ` · ${formatTime(row.started_at)}` : "";
-    const details = shared
+    const details = tab === "shared"
       ? `Shared by ${row.shared_by} · ${row.forks} ${row.forks === 1 ? "fork" : "forks"}${timeText}`
-      : `${row.status} · ${row.share_status} · ${row.attempts} ${row.attempts === 1 ? "attempt" : "attempts"}${forkText}${timeText}`;
+      : `${row.status} · ${row.share_status} · ${row.attempts} ${row.attempts === 1 ? "attempt" : "attempts"}${parentText}${forkText}${timeText}`;
     button.append(node("p", details, "muted"));
     button.addEventListener("click", () => perform(() => openSession(row.session_id)));
     container.append(button);
@@ -195,9 +201,11 @@ async function loadSessions(shared = false) {
   if (!rows.length) {
     const emptyMsg = filterSelect.value
       ? "No sessions found for this course."
-      : shared
+      : tab === "shared"
         ? "No shared sessions are available in your enrolled courses."
-        : "Start a session from Courses & topics or click + New session.";
+        : tab === "forked"
+          ? "Fork a session from Shared by others to see it here."
+          : "Start a session from Courses & topics or click + New session.";
     list.append(node("p", emptyMsg, "empty"));
   }
   showView("sessions");
@@ -554,9 +562,10 @@ byId("sessions-nav").addEventListener("click", () => perform(() => loadSessions(
 byId("progress-nav").addEventListener("click", () => perform(loadProgress));
 byId("leaderboard-course").addEventListener("change", () => perform(loadLeaderboard));
 byId("history-button").addEventListener("click", () => perform(() => loadSessions()));
-byId("own-sessions").addEventListener("click", () => perform(() => loadSessions()));
-byId("shared-sessions").addEventListener("click", () => perform(() => loadSessions(true)));
-byId("session-course-filter").addEventListener("change", () => perform(() => loadSessions(state.shared)));
+byId("own-sessions").addEventListener("click", () => perform(() => loadSessions("own")));
+byId("forked-sessions").addEventListener("click", () => perform(() => loadSessions("forked")));
+byId("shared-sessions").addEventListener("click", () => perform(() => loadSessions("shared")));
+byId("session-course-filter").addEventListener("change", () => perform(() => loadSessions(state.sessionTab)));
 /** Populate the inline new-session topic dropdown for the chosen course. */
 async function loadSessionTopics() {
   const courseId = Number(byId("session-course-select").value);
