@@ -333,7 +333,7 @@ class YouTutorDB:
                 (session_id,),
             ),
             "attempts": self._rows(
-                """SELECT a.attempt_no, q.prompt, a.response, a.is_correct,
+                """SELECT a.attempt_no, a.question_id, q.prompt, a.response, a.is_correct,
                           a.feedback, a.submitted_at
                    FROM QuestionAttempts AS a
                    JOIN PracticeQuestions AS q ON q.question_id = a.question_id

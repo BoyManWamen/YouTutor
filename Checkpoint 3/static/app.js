@@ -140,19 +140,35 @@ function messageVersion() {
   return messages.length ? messages[messages.length - 1].message_no : 0;
 }
 
-function renderAttemptList(attempts) {
+function renderAttemptList(attempts, questionId = null, active = false) {
   const list = byId("attempt-list");
+  const heading = byId("attempts-heading");
   list.replaceChildren();
-  for (const attempt of [...attempts].reverse()) {
+  const filtered = active && questionId !== null
+    ? attempts.filter((attempt) => attempt.question_id === questionId)
+    : attempts;
+
+  if (active && questionId !== null) {
+    const qIndex = state.questions.findIndex((item) => item.question_id === questionId);
+    heading.textContent = qIndex >= 0 ? `Saved attempts · Q${qIndex + 1}` : "Saved attempts";
+  } else {
+    heading.textContent = "Saved attempts";
+  }
+
+  for (const attempt of [...filtered].reverse()) {
     const item = node("div", undefined, "attempt");
     const head = node("div", undefined, "attempt-head");
     head.append(
       node("strong", `Attempt ${attempt.attempt_no}`),
       node("span", attempt.is_correct ? "Correct" : "Review", `attempt-badge ${attempt.is_correct ? "correct" : "incorrect"}`)
     );
-    const promptEl = node("div", undefined, "formatted-block");
-    renderFormattedText(promptEl, attempt.prompt);
-    item.append(head, promptEl, node("p", `Your answer: ${attempt.response}`));
+    item.append(head);
+    if (!active) {
+      const promptEl = node("div", undefined, "formatted-block");
+      renderFormattedText(promptEl, attempt.prompt);
+      item.append(promptEl);
+    }
+    item.append(node("p", `Your answer: ${attempt.response}`));
     if (attempt.feedback) {
       const feedbackEl = node("div", undefined, "formatted-block");
       renderFormattedText(feedbackEl, attempt.feedback);
@@ -160,7 +176,9 @@ function renderAttemptList(attempts) {
     }
     list.append(item);
   }
-  if (!attempts.length) list.append(node("p", "No attempts in this session yet.", "muted"));
+  if (!filtered.length) {
+    list.append(node("p", active ? "No attempts for this question yet." : "No attempts in this session yet.", "muted"));
+  }
 }
 
 function renderQuestionControls() {
@@ -284,7 +302,6 @@ async function openSession(sessionId) {
     messages.append(item);
   }
   if (!history.messages.length) messages.append(node("p", "Ask a question about this topic, or try a practice question.", "empty"));
-  renderAttemptList(history.attempts);
   byId("practice-form").hidden = !active;
   byId("practice-progress").hidden = !active;
   byId("practice-unavailable").hidden = active;
@@ -292,6 +309,7 @@ async function openSession(sessionId) {
   if (!active) {
     byId("practice-hint").hidden = true;
     byId("practice-feedback").hidden = true;
+    renderAttemptList(history.attempts, null, false);
   }
   if (active) {
     state.questions = (await api(`/sessions/${sessionId}/questions`)).questions;
@@ -339,18 +357,26 @@ function showQuestion() {
         label.append(radio, text);
         choiceList.append(label);
       });
-      return;
+    } else {
+      choiceList.hidden = true;
+      responseLabel.hidden = false;
+      responseBox.hidden = false;
+      responseBox.required = true;
+      responseBox.disabled = false;
     }
   } else {
     byId("question-meta").textContent = "";
     byId("question-prompt").textContent = "No practice questions are available for this topic.";
+    choiceList.hidden = true;
+    responseLabel.hidden = false;
+    responseBox.hidden = false;
+    responseBox.required = false;
+    responseBox.disabled = true;
   }
 
-  choiceList.hidden = true;
-  responseLabel.hidden = false;
-  responseBox.hidden = false;
-  responseBox.required = Boolean(question);
-  responseBox.disabled = !question;
+  if (state.session) {
+    renderAttemptList(state.session.attempts, state.questionId, true);
+  }
 }
 
 async function loadProgress() {
