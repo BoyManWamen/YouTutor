@@ -343,17 +343,19 @@ class YouTutorDB:
         }
 
     def questions(self, student_id, session_id):
-        """List a session's question bank without exposing answer keys."""
+        """List a session's question bank with attempt counts without exposing answer keys."""
         session = self._session(student_id, session_id, active=True)
         self._enrollment(student_id, session["course_id"])
         return self._rows(
-            """SELECT q.question_id, q.prompt, q.difficulty, COUNT(a.attempt_no) AS attempts
+            """SELECT q.question_id, q.prompt, q.difficulty,
+                      COUNT(a.attempt_no) AS attempts,
+                      COALESCE(MAX(a.is_correct), 0) AS solved
                FROM PracticeQuestions AS q
                LEFT JOIN QuestionAttempts AS a
                    ON a.question_id = q.question_id AND a.session_id = ?
                WHERE q.topic_id = ?
                GROUP BY q.question_id, q.prompt, q.difficulty
-               ORDER BY COUNT(a.attempt_no), q.difficulty, q.question_id""",
+               ORDER BY q.difficulty, q.question_id""",
             (session_id, session["topic_id"]),
         )
 

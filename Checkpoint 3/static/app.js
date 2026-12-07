@@ -1,7 +1,7 @@
 "use strict";
 
 const byId = (id) => document.getElementById(id);
-const state = { csrf: "", student: null, courses: [], course: null, session: null, questions: [], busy: false, shared: false, gemini: false };
+const state = { csrf: "", student: null, courses: [], course: null, session: null, questions: [], questionId: null, busy: false, shared: false, gemini: false };
 
 function node(tag, text, className = "") {
   const item = document.createElement(tag);
@@ -140,7 +140,117 @@ function messageVersion() {
   return messages.length ? messages[messages.length - 1].message_no : 0;
 }
 
+function renderAttemptList(attempts) {
+  const list = byId("attempt-list");
+  list.replaceChildren();
+  for (const attempt of [...attempts].reverse()) {
+    const item = node("div", undefined, "attempt");
+    const head = node("div", undefined, "attempt-head");
+    head.append(
+      node("strong", `Attempt ${attempt.attempt_no}`),
+      node("span", attempt.is_correct ? "Correct" : "Review", `attempt-badge ${attempt.is_correct ? "correct" : "incorrect"}`)
+    );
+    const promptEl = node("div", undefined, "formatted-block");
+    renderFormattedText(promptEl, attempt.prompt);
+    item.append(head, promptEl, node("p", `Your answer: ${attempt.response}`));
+    if (attempt.feedback) {
+      const feedbackEl = node("div", undefined, "formatted-block");
+      renderFormattedText(feedbackEl, attempt.feedback);
+      item.append(feedbackEl);
+    }
+    list.append(item);
+  }
+  if (!attempts.length) list.append(node("p", "No attempts in this session yet.", "muted"));
+}
+
+function renderQuestionControls() {
+  const tabs = byId("question-tabs");
+  const select = byId("question-select");
+  const selectLabel = byId("question-select-label");
+  const progress = byId("practice-progress");
+  const useTabs = state.questions.length > 0 && state.questions.length <= 6;
+
+  tabs.hidden = !useTabs;
+  select.hidden = useTabs || !state.questions.length;
+  selectLabel.hidden = select.hidden;
+
+  const solvedCount = state.questions.filter((q) => q.solved).length;
+  progress.hidden = !state.questions.length;
+  if (state.questions.length) {
+    progress.textContent = `${solvedCount} / ${state.questions.length} solved`;
+  }
+
+  if (!state.questions.some((q) => q.question_id === state.questionId)) {
+    state.questionId = state.questions.length ? state.questions[0].question_id : null;
+  }
+
+  tabs.replaceChildren(...state.questions.map((question, index) => {
+    const marker = question.solved ? " ✓" : question.attempts > 0 ? " •" : "";
+    const btn = node("button", `Q${index + 1}${marker}`, `question-tab${question.solved ? " solved" : ""}`);
+    btn.type = "button";
+    btn.setAttribute("role", "tab");
+    btn.setAttribute("aria-selected", String(question.question_id === state.questionId));
+    btn.title = `Level ${question.difficulty}`;
+    btn.addEventListener("click", () => selectQuestion(question.question_id));
+    return btn;
+  }));
+
+  select.replaceChildren(...state.questions.map((question, index) => {
+    const marker = question.solved ? " · Solved" : question.attempts > 0 ? ` · ${question.attempts} tries` : "";
+    const option = node("option", `Q${index + 1} · Level ${question.difficulty}${marker}`);
+    option.value = question.question_id;
+    return option;
+  }));
+  if (state.questionId !== null) select.value = String(state.questionId);
+}
+
+function selectQuestion(questionId) {
+  if (state.questionId !== questionId) {
+    byId("practice-hint").hidden = true;
+    byId("practice-hint").replaceChildren();
+    byId("practice-feedback").hidden = true;
+    byId("practice-feedback").replaceChildren();
+  }
+  state.questionId = questionId;
+  renderQuestionControls();
+  showQuestion();
+}
+
+function showPracticeFeedback(result) {
+  const box = byId("practice-feedback");
+  box.replaceChildren();
+  box.className = `feedback-card ${result.is_correct ? "is-correct" : "is-review"}`;
+  box.append(node("div", result.is_correct ? "✓ Correct" : "Review", "feedback-badge"));
+  const body = node("div", undefined, "formatted-block");
+  renderFormattedText(body, result.feedback);
+  box.append(body);
+
+  const renderAnswer = () => {
+    const ans = node("div", undefined, "feedback-answer");
+    renderFormattedText(ans, `**Expected answer:** ${result.answer_key}`);
+    return ans;
+  };
+
+  if (result.is_correct) {
+    box.append(renderAnswer());
+  } else {
+    const reveal = node("button", "Show answer", "show-answer-btn");
+    reveal.type = "button";
+    reveal.addEventListener("click", () => reveal.replaceWith(renderAnswer()));
+    box.append(reveal);
+  }
+  box.hidden = false;
+}
+
 async function openSession(sessionId) {
+  const sameSession = state.session && state.session.session.session_id === sessionId;
+  if (!sameSession) {
+    state.questionId = null;
+    byId("practice-hint").hidden = true;
+    byId("practice-hint").replaceChildren();
+    byId("practice-feedback").hidden = true;
+    byId("practice-feedback").replaceChildren();
+  }
   const history = await api(`/sessions/${sessionId}`);
   state.session = history;
   const session = history.session;
@@ -174,32 +284,20 @@ async function openSession(sessionId) {
     messages.append(item);
   }
   if (!history.messages.length) messages.append(node("p", "Ask a question about this topic, or try a practice question.", "empty"));
-  byId("attempt-list").replaceChildren();
-  for (const attempt of history.attempts) {
-    const item = node("div", undefined, "attempt");
-    const promptEl = node("div", undefined, "formatted-block");
-    renderFormattedText(promptEl, attempt.prompt);
-    item.append(node("strong", `Attempt ${attempt.attempt_no} · ${attempt.is_correct ? "Correct" : "Review"}`, attempt.is_correct ? "correct" : "incorrect"), promptEl, node("p", `Your answer: ${attempt.response}`));
-    if (attempt.feedback) {
-      const feedbackEl = node("div", undefined, "formatted-block");
-      renderFormattedText(feedbackEl, attempt.feedback);
-      item.append(feedbackEl);
-    }
-    byId("attempt-list").append(item);
-  }
-  if (!history.attempts.length) byId("attempt-list").append(node("p", "No attempts in this session yet.", "muted"));
-  byId("practice-feedback").replaceChildren();
+  renderAttemptList(history.attempts);
   byId("practice-form").hidden = !active;
+  byId("practice-progress").hidden = !active;
   byId("practice-unavailable").hidden = active;
   byId("practice-unavailable").textContent = "Practice is available in your active sessions.";
+  if (!active) {
+    byId("practice-hint").hidden = true;
+    byId("practice-feedback").hidden = true;
+  }
   if (active) {
     state.questions = (await api(`/sessions/${sessionId}/questions`)).questions;
-    byId("question-select").replaceChildren(...state.questions.map((question) => {
-      const option = node("option", `Question ${question.question_id} · Level ${question.difficulty}`);
-      option.value = question.question_id;
-      return option;
-    }));
-    byId("submit-answer").disabled = !state.gemini || !state.questions.length;
+    renderQuestionControls();
+    byId("submit-answer").disabled = !state.questions.length;
+    byId("hint-button").disabled = !state.questions.length;
     showQuestion();
   }
   showView("study");
@@ -207,9 +305,19 @@ async function openSession(sessionId) {
 }
 
 function showQuestion() {
-  const question = state.questions.find((item) => item.question_id === Number(byId("question-select").value));
-  if (question) renderFormattedText(byId("question-prompt"), question.prompt);
-  else byId("question-prompt").textContent = "No practice questions are available for this topic.";
+  const question = state.questions.find((item) => item.question_id === state.questionId);
+  if (question) {
+    const status = question.solved
+      ? "Solved"
+      : question.attempts === 0
+        ? "Not tried"
+        : `${question.attempts} ${question.attempts === 1 ? "attempt" : "attempts"}`;
+    byId("question-meta").textContent = `Level ${question.difficulty} · ${status}`;
+    renderFormattedText(byId("question-prompt"), question.prompt);
+  } else {
+    byId("question-meta").textContent = "";
+    byId("question-prompt").textContent = "No practice questions are available for this topic.";
+  }
 }
 
 async function loadProgress() {
@@ -266,7 +374,17 @@ byId("sharing").addEventListener("click", () => perform(async () => {
   await api(`/sessions/${current.session_id}/sharing`, "POST", { shared: current.share_status !== "shared" });
   await openSession(current.session_id);
 }));
-byId("question-select").addEventListener("change", showQuestion);
+byId("question-select").addEventListener("change", () => selectQuestion(Number(byId("question-select").value)));
+byId("hint-button").addEventListener("click", () => perform(async () => {
+  if (state.questionId === null) return;
+  notify("Getting a hint…");
+  const id = state.session.session.session_id;
+  const result = await api(`/sessions/${id}/hint`, "POST", { question_id: state.questionId });
+  const box = byId("practice-hint");
+  renderFormattedText(box, result.hint);
+  box.hidden = false;
+  notify("");
+}));
 byId("chat-form").addEventListener("submit", (event) => {
   event.preventDefault();
   perform(async () => {
@@ -281,15 +399,17 @@ byId("chat-form").addEventListener("submit", (event) => {
 byId("practice-form").addEventListener("submit", (event) => {
   event.preventDefault();
   perform(async () => {
-    notify("Gemini is reviewing your answer…");
+    notify(state.gemini ? "Gemini is reviewing your answer…" : "Checking your answer…");
     const id = state.session.session.session_id;
     const result = await api(`/sessions/${id}/attempts`, "POST", {
-      question_id: Number(byId("question-select").value), response: byId("response").value,
+      question_id: state.questionId, response: byId("response").value,
       expected_message_no: messageVersion(),
     });
     byId("response").value = "";
+    byId("practice-hint").hidden = true;
+    byId("practice-hint").replaceChildren();
     await openSession(id);
-    renderFormattedText(byId("practice-feedback"), `${result.feedback}\nExpected answer: ${result.answer_key}`);
+    showPracticeFeedback(result);
     notify("");
   });
 });

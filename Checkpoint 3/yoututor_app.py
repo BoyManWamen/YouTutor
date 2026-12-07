@@ -10,6 +10,7 @@ import argparse
 import hmac
 import os
 from pathlib import Path
+import re
 import secrets
 import sqlite3
 
@@ -38,6 +39,17 @@ def _load_dotenv(path=None):
             value = value[1:-1]
         if key and os.environ.get(key, "") in ("", "YOUR_GEMINI_API_KEY", "your-real-api-key"):
             os.environ[key] = value
+
+
+def _fallback_hint(question):
+    """Build a non-spoiler hint from the stored explanation when Gemini is unavailable."""
+    explanation = question["explanation"]
+    key = question["answer_key"].strip()
+    if key:
+        clue = re.sub(rf"(?i)(?<!\w){re.escape(key)}(?!\w)", "____", explanation)
+    else:
+        clue = explanation
+    return f"Hint: {clue}"
 
 
 def create_app(database=None, tutor=None):
@@ -220,10 +232,36 @@ def create_app(database=None, tutor=None):
         version = integer(data, "expected_message_no", minimum=0)
         question = db().practice_question(current, session_id, question_id)
         db()._check_message_version(session_id, version)
-        assessment = app.extensions["tutor"].grade(question, response)
+        tutor = app.extensions["tutor"]
+        assessment = None
+        if tutor.configured:
+            try:
+                assessment = tutor.grade(question, response)
+            except GeminiError as error:
+                app.logger.warning("Gemini grading failed, falling back to answer key: %s", error)
         result = db().submit_answer(current, session_id, question_id, response,
                                     assessment=assessment, expected_message_no=version)
+        result["graded_by"] = "gemini" if assessment is not None else "answer_key"
         return jsonify(result), 201
+
+    @app.post("/api/sessions/<int:session_id>/hint")
+    def hint(session_id):
+        data = body()
+        current = student()
+        question_id = integer(data, "question_id")
+        question = db().practice_question(current, session_id, question_id)
+        tutor = app.extensions["tutor"]
+        hint_text = None
+        source = "fallback"
+        if tutor.configured:
+            try:
+                hint_text = tutor.hint(question)
+                source = "gemini"
+            except GeminiError as error:
+                app.logger.warning("Gemini hint failed, falling back to local clue: %s", error)
+        if not hint_text:
+            hint_text = _fallback_hint(question)
+        return jsonify(hint=hint_text, source=source)
 
     @app.post("/api/sessions/<int:session_id>/complete")
     def complete(session_id):

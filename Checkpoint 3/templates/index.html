@@ -72,17 +72,28 @@
               <p id="read-only" class="muted" hidden></p>
             </div>
             <aside class="practice-panel">
-              <h2>Practice</h2>
+              <div class="practice-header">
+                <h2>Practice</h2>
+                <span id="practice-progress" class="practice-pill" hidden></span>
+              </div>
               <form id="practice-form">
-                <label for="question-select">Question</label>
-                <select id="question-select" required></select>
-                <div id="question-prompt" class="question-prompt"></div>
+                <div id="question-tabs" class="question-tabs" role="tablist" aria-label="Practice questions"></div>
+                <label id="question-select-label" for="question-select" hidden>Question</label>
+                <select id="question-select" hidden></select>
+                <div class="question-card">
+                  <div id="question-meta" class="question-meta"></div>
+                  <div id="question-prompt" class="question-prompt"></div>
+                </div>
                 <label for="response">Your answer</label>
-                <textarea id="response" rows="4" maxlength="4000" required></textarea>
-                <button id="submit-answer" type="submit">Submit answer</button>
+                <textarea id="response" rows="4" maxlength="4000" required placeholder="Type your answer..."></textarea>
+                <div class="practice-actions">
+                  <button id="submit-answer" class="primary" type="submit">Submit answer</button>
+                  <button id="hint-button" type="button">Hint</button>
+                </div>
               </form>
               <p id="practice-unavailable" class="muted" hidden></p>
-              <div id="practice-feedback" class="feedback" role="status"></div>
+              <div id="practice-hint" class="hint-box" hidden></div>
+              <div id="practice-feedback" class="feedback-card" role="status" hidden></div>
               <h2>Saved attempts</h2>
               <div id="attempt-list"></div>
             </aside>

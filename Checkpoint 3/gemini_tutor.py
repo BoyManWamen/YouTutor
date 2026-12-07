@@ -107,3 +107,16 @@ class GeminiTutor:
             return result
         except (TypeError, ValueError):
             raise GeminiError("Gemini returned an incomplete assessment. Please submit again.") from None
+
+    def hint(self, question):
+        """Return a concise clue for a practice question without revealing its answer key."""
+        prompt = json.dumps({
+            "question": question["prompt"],
+            "reference_explanation": question["explanation"],
+        })
+        return self._generate(
+            [{"role": "user", "parts": [{"text": prompt}]}],
+            "Give one concise sentence hinting at how to solve the question based on "
+            "reference_explanation, without stating the answer directly. Use Markdown or "
+            "LaTeX math ($...$) when helpful.",
+        )
