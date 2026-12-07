@@ -136,6 +136,19 @@
           <header><p class="eyebrow">See what needs another look</p><h1>History &amp; progress</h1></header>
           <p class="muted">These totals include practice from completed sessions in your active courses.</p>
           <div class="table-scroll"><table><thead><tr><th>Course</th><th>Topic</th><th>Attempts</th><th>Correct</th><th>Accuracy</th><th>Progress</th></tr></thead><tbody id="progress-rows"></tbody></table></div>
+          <section id="leaderboard-section" class="leaderboard-section">
+            <div class="leaderboard-header">
+              <div>
+                <h2>Course leaderboard</h2>
+                <p class="muted">Active classmates ranked by accuracy across completed sessions.</p>
+              </div>
+              <div class="leaderboard-picker">
+                <label for="leaderboard-course">Course</label>
+                <select id="leaderboard-course"></select>
+              </div>
+            </div>
+            <div class="table-scroll"><table><thead><tr><th>Rank</th><th>Student</th><th>Attempts</th><th>Correct</th><th>Accuracy</th></tr></thead><tbody id="leaderboard-rows"></tbody></table></div>
+          </section>
           <button id="history-button" type="button">View saved conversations</button>
         </section>
       </main>

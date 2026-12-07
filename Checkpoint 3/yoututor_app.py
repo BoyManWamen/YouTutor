@@ -173,6 +173,10 @@ def create_app(database=None, tutor=None):
     def topics(course_id):
         return jsonify(topics=db().topics(student(), course_id))
 
+    @app.get("/api/courses/<int:course_id>/leaderboard")
+    def leaderboard(course_id):
+        return jsonify(leaderboard=db().leaderboard(student(), course_id))
+
     @app.post("/api/enrollment")
     def enrollment():
         data = body()

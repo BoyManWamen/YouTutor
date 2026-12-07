@@ -1,3 +1,7 @@
+/**
+ * Pure-DOM Markdown and LaTeX math formatter for YouTutor messages and practice panels.
+ * Uses only createElement and textContent (no innerHTML) to stay XSS-safe under strict CSP.
+ */
 "use strict";
 
 const LATEX_SYMBOLS = {
@@ -45,6 +49,7 @@ const LATEX_TEXT_CMDS = new Set([
   "text", "textrm", "textup", "mathrm", "mathbf", "textbf", "textit", "mathsf", "mathtt", "operatorname",
 ]);
 
+/** Create a DOM element with optional CSS class and text content. */
 function makeEl(tag, className, text) {
   const el = document.createElement(tag);
   if (className) el.className = className;
@@ -52,6 +57,7 @@ function makeEl(tag, className, text) {
   return el;
 }
 
+/** Read a braced `{...}` group, single LaTeX command, or single token from `tex`. */
 function readBalancedGroup(tex, index) {
   while (index < tex.length && /\s/.test(tex[index])) index += 1;
   if (index >= tex.length) return ["", index];
@@ -76,6 +82,7 @@ function readBalancedGroup(tex, index) {
   return [tex[index], index + 1];
 }
 
+/** Parse and render a superscript or subscript expression into `container`. */
 function appendScript(container, tag, className, tex, index) {
   const [arg, nextIndex] = readBalancedGroup(tex, index);
   const el = makeEl(tag, className);
@@ -84,6 +91,7 @@ function appendScript(container, tag, className, tex, index) {
   return nextIndex;
 }
 
+/** Recursively parse a LaTeX math fragment into styled DOM nodes inside `parent`. */
 function renderMathFragment(tex, parent, plainTextMode) {
   let i = 0;
   let lastAtom = null;
@@ -254,12 +262,14 @@ function renderMathFragment(tex, parent, plainTextMode) {
   }
 }
 
+/** Wrap a LaTeX expression in an inline or display math span. */
 function renderMathNode(tex, displayMode) {
   const el = makeEl("span", displayMode ? "math math-display" : "math");
   renderMathFragment(tex.trim(), el, false);
   return el;
 }
 
+/** Locate the closing `$` delimiter for inline LaTeX math, or -1 if unmatched. */
 function findClosingInlineMath(text, start) {
   for (let i = start; i < text.length; i += 1) {
     if (text[i] === "\\") {
@@ -273,6 +283,7 @@ function findClosingInlineMath(text, start) {
   return -1;
 }
 
+/** Render inline code, math (`$...$`, `\\(...\\)`), bold, and italic spans into `parent`. */
 function appendInline(parent, text) {
   let i = 0;
   let buffer = "";
@@ -377,6 +388,7 @@ function appendInline(parent, text) {
   flush();
 }
 
+/** Render block-level Markdown (code blocks, display math, lists, headings, paragraphs). */
 function renderFormattedText(container, text) {
   container.replaceChildren();
   const lines = String(text ?? "").replace(/\r\n?/g, "\n").split("\n");

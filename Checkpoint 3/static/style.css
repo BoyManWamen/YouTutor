@@ -815,6 +815,31 @@ main {
   margin:2rem 0;
 }
 
+.leaderboard-section {
+  margin:2.5rem 0 1.5rem;
+}
+
+.leaderboard-header {
+  display:flex;
+  justify-content:space-between;
+  align-items:end;
+  flex-wrap:wrap;
+  gap:1rem;
+}
+
+.leaderboard-header h2,.leaderboard-header p {
+  margin-bottom:.25rem;
+}
+
+.leaderboard-picker {
+  min-width:240px;
+}
+
+.leaderboard-self td {
+  background:#eef4f8;
+  font-weight:600;
+}
+
 table {
   width:100%;
   border-collapse:collapse;

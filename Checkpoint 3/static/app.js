@@ -1,3 +1,7 @@
+/**
+ * YouTutor client controller: manages student selection, course enrollment,
+ * study sessions, Gemini chat, practice questions, and progress/leaderboard views.
+ */
 "use strict";
 
 const byId = (id) => document.getElementById(id);
@@ -16,6 +20,7 @@ function notify(text, error = false) {
   byId("notice").hidden = !text;
 }
 
+/** Send a JSON API request with the session CSRF token and throw on HTTP errors. */
 async function api(path, method = "GET", data = undefined) {
   const response = await fetch(`/api${path}`, {
     method,
@@ -27,6 +32,7 @@ async function api(path, method = "GET", data = undefined) {
   return result;
 }
 
+/** Lock controls while running an async UI action and surface errors in `#notice`. */
 async function perform(action) {
   if (state.busy) return;
   state.busy = true;
@@ -53,6 +59,7 @@ function showView(name) {
   }
 }
 
+/** Initialize CSRF/session state and load the student picker or course workspace. */
 async function bootstrap() {
   const result = await api("/bootstrap");
   state.csrf = result.csrf;
@@ -72,6 +79,7 @@ async function bootstrap() {
   }
 }
 
+/** Load all courses with enrollment status and refresh topics for the selected course. */
 async function loadCourses() {
   state.courses = (await api("/courses")).courses;
   byId("course-select").replaceChildren(...state.courses.map((course) => {
@@ -86,6 +94,7 @@ async function loadCourses() {
   showView("courses");
 }
 
+/** Render topics and enrollment actions for the currently selected course. */
 async function loadTopics() {
   const courseId = Number(byId("course-select").value);
   state.course = state.courses.find((course) => course.course_id === courseId);
@@ -113,6 +122,7 @@ async function loadTopics() {
   if (!result.topics.length) list.append(node("p", "This course has no topics yet.", "empty"));
 }
 
+/** Load and render either the student's own sessions or shared classmate sessions. */
 async function loadSessions(shared = false) {
   state.shared = shared;
   const result = await api("/sessions");
@@ -135,11 +145,13 @@ async function loadSessions(shared = false) {
   showView("sessions");
 }
 
+/** Return the latest saved message number for optimistic concurrency checks. */
 function messageVersion() {
   const messages = state.session.messages;
   return messages.length ? messages[messages.length - 1].message_no : 0;
 }
 
+/** Render saved attempts newest-first, scoped to `questionId` during active practice. */
 function renderAttemptList(attempts, questionId = null, active = false) {
   const list = byId("attempt-list");
   const heading = byId("attempts-heading");
@@ -181,6 +193,7 @@ function renderAttemptList(attempts, questionId = null, active = false) {
   }
 }
 
+/** Sync question selector pills/dropdown and solved progress indicator. */
 function renderQuestionControls() {
   const tabs = byId("question-tabs");
   const select = byId("question-select");
@@ -222,6 +235,7 @@ function renderQuestionControls() {
   if (state.questionId !== null) select.value = String(state.questionId);
 }
 
+/** Switch the active practice question and reset transient hint/feedback boxes. */
 function selectQuestion(questionId) {
   if (state.questionId !== questionId) {
     byId("practice-hint").hidden = true;
@@ -234,6 +248,7 @@ function selectQuestion(questionId) {
   showQuestion();
 }
 
+/** Display styled grading feedback and unlock answer reveal after multiple tries. */
 function showPracticeFeedback(result) {
   const box = byId("practice-feedback");
   box.replaceChildren();
@@ -263,6 +278,7 @@ function showPracticeFeedback(result) {
   box.hidden = false;
 }
 
+/** Open a study session, load its conversation and questions, and configure controls. */
 async function openSession(sessionId) {
   const sameSession = state.session && state.session.session.session_id === sessionId;
   if (!sameSession) {
@@ -329,6 +345,7 @@ async function openSession(sessionId) {
   messages.scrollTop = messages.scrollHeight;
 }
 
+/** Render the selected question prompt, MC choices or free-response box, and attempts. */
 function showQuestion() {
   const question = state.questions.find((item) => item.question_id === state.questionId);
   const choiceList = byId("choice-list");
@@ -386,23 +403,76 @@ function showQuestion() {
   }
 }
 
+/**
+ * Load ranked course accuracy standings for the selected active course.
+ */
+async function loadLeaderboard() {
+  const select = byId("leaderboard-course");
+  const tbody = byId("leaderboard-rows");
+  tbody.replaceChildren();
+  const courseId = Number(select.value);
+  if (!courseId) {
+    const td = node("td", "Enroll in a course to see its leaderboard.");
+    td.colSpan = 5;
+    const tr = node("tr");
+    tr.append(td);
+    tbody.append(tr);
+    return;
+  }
+  const result = await api(`/courses/${courseId}/leaderboard`);
+  for (const row of result.leaderboard) {
+    const isSelf = state.student && row.name === state.student.name;
+    const tr = node("tr", undefined, isSelf ? "leaderboard-self" : "");
+    const label = isSelf ? `${row.name} (you)` : row.name;
+    for (const value of [`#${row.rank}`, label, row.attempts, row.correct_answers, `${row.accuracy_pct}%`]) {
+      tr.append(node("td", String(value)));
+    }
+    tbody.append(tr);
+  }
+  if (!result.leaderboard.length) {
+    const td = node("td", "No completed practice attempts in this course yet.");
+    td.colSpan = 5;
+    const tr = node("tr");
+    tr.append(td);
+    tbody.append(tr);
+  }
+}
+
+/**
+ * Load completed-session progress and active course leaderboard standings.
+ */
 async function loadProgress() {
-  const result = await api("/progress");
+  const [progressResult, coursesResult] = await Promise.all([api("/progress"), api("/courses")]);
+  state.courses = coursesResult.courses;
   byId("progress-rows").replaceChildren();
-  for (const row of result.progress) {
+  for (const row of progressResult.progress) {
     const tr = node("tr");
     for (const value of [row.course_code, row.topic, row.attempts, row.correct_answers, row.accuracy_pct === null ? "—" : `${row.accuracy_pct}%`, row.progress]) {
       tr.append(node("td", String(value)));
     }
     byId("progress-rows").append(tr);
   }
-  if (!result.progress.length) {
+  if (!progressResult.progress.length) {
     const td = node("td", "Enroll in a course to see its topics here.");
     td.colSpan = 6;
     const tr = node("tr");
     tr.append(td);
     byId("progress-rows").append(tr);
   }
+
+  const activeCourses = state.courses.filter((course) => course.enrollment === "active");
+  const select = byId("leaderboard-course");
+  const prev = select.value;
+  select.replaceChildren(...activeCourses.map((course) => {
+    const option = node("option", `${course.course_code} — ${course.title}`);
+    option.value = course.course_id;
+    return option;
+  }));
+  select.disabled = !activeCourses.length;
+  if (activeCourses.some((course) => String(course.course_id) === prev)) {
+    select.value = prev;
+  }
+  await loadLeaderboard();
   showView("progress");
 }
 
@@ -417,6 +487,7 @@ byId("student-form").addEventListener("submit", (event) => {
 byId("courses-nav").addEventListener("click", () => perform(loadCourses));
 byId("sessions-nav").addEventListener("click", () => perform(() => loadSessions()));
 byId("progress-nav").addEventListener("click", () => perform(loadProgress));
+byId("leaderboard-course").addEventListener("change", () => perform(loadLeaderboard));
 byId("history-button").addEventListener("click", () => perform(() => loadSessions()));
 byId("own-sessions").addEventListener("click", () => perform(() => loadSessions()));
 byId("shared-sessions").addEventListener("click", () => perform(() => loadSessions(true)));
