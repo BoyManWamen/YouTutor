@@ -74,8 +74,40 @@
             <aside class="practice-panel">
               <div class="practice-header">
                 <h2>Practice</h2>
-                <span id="practice-progress" class="practice-pill" hidden></span>
+                <div class="practice-header-actions">
+                  <span id="practice-progress" class="practice-pill" hidden></span>
+                  <button id="generate-question" class="generate-btn" type="button" hidden>+ New question</button>
+                </div>
               </div>
+              <form id="generate-form" class="generate-panel" hidden>
+                <label for="generate-focus">Topic focus (optional)</label>
+                <input id="generate-focus" type="text" maxlength="200" placeholder="e.g. chain rule, LEFT JOIN, base case">
+                <div class="generate-row">
+                  <div>
+                    <label for="generate-difficulty">Level</label>
+                    <select id="generate-difficulty">
+                      <option value="">Any level</option>
+                      <option value="1">Level 1 · Intro</option>
+                      <option value="2">Level 2 · Basic</option>
+                      <option value="3">Level 3 · Medium</option>
+                      <option value="4">Level 4 · Hard</option>
+                      <option value="5">Level 5 · Challenge</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label for="generate-type">Style</label>
+                    <select id="generate-type">
+                      <option value="auto">Auto</option>
+                      <option value="conceptual">Conceptual</option>
+                      <option value="numerical">Numerical</option>
+                    </select>
+                  </div>
+                </div>
+                <div class="practice-actions">
+                  <button id="generate-submit" class="primary" type="submit">Generate</button>
+                  <button id="generate-cancel" type="button">Cancel</button>
+                </div>
+              </form>
               <form id="practice-form">
                 <div id="question-tabs" class="question-tabs" role="tablist" aria-label="Practice questions"></div>
                 <label id="question-select-label" for="question-select" hidden>Question</label>

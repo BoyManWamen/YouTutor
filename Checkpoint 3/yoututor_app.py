@@ -223,6 +223,33 @@ def create_app(database=None, tutor=None):
     def questions(session_id):
         return jsonify(questions=db().questions(student(), session_id))
 
+    @app.post("/api/sessions/<int:session_id>/questions/generate")
+    def generate_question(session_id):
+        data = request.get_json(silent=True)
+        if data is None:
+            data = {}
+        elif not isinstance(data, dict):
+            raise ValueError("Send a JSON object for this action.")
+        focus = data.get("focus")
+        if focus is not None:
+            if not isinstance(focus, str) or len(focus.strip()) > 200:
+                raise ValueError("Focus must be 200 characters or fewer.")
+            focus = focus.strip() or None
+        difficulty = integer(data, "difficulty", minimum=1, optional=True)
+        if difficulty is not None and difficulty > 5:
+            raise ValueError("Difficulty must be between 1 and 5.")
+        question_type = data.get("question_type", "auto")
+        if question_type not in ("auto", "conceptual", "numerical"):
+            raise ValueError("Choose a valid question style.")
+        current = student()
+        history = db().tutor_context(current, session_id)
+        existing = [q["prompt"] for q in db().questions(current, session_id)]
+        generated = app.extensions["tutor"].generate_question(
+            history, existing, focus=focus, difficulty=difficulty, question_type=question_type
+        )
+        created = db().create_question(current, session_id, generated)
+        return jsonify(question=created), 201
+
     @app.post("/api/sessions/<int:session_id>/attempts")
     def practice(session_id):
         data = body()

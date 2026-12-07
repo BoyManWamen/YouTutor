@@ -264,6 +264,7 @@ async function openSession(sessionId) {
   const sameSession = state.session && state.session.session.session_id === sessionId;
   if (!sameSession) {
     state.questionId = null;
+    byId("generate-form").hidden = true;
     byId("practice-hint").hidden = true;
     byId("practice-hint").replaceChildren();
     byId("practice-feedback").hidden = true;
@@ -304,9 +305,12 @@ async function openSession(sessionId) {
   if (!history.messages.length) messages.append(node("p", "Ask a question about this topic, or try a practice question.", "empty"));
   byId("practice-form").hidden = !active;
   byId("practice-progress").hidden = !active;
+  byId("generate-question").hidden = !active;
+  byId("generate-question").disabled = !state.gemini;
   byId("practice-unavailable").hidden = active;
   byId("practice-unavailable").textContent = "Practice is available in your active sessions.";
   if (!active) {
+    byId("generate-form").hidden = true;
     byId("practice-hint").hidden = true;
     byId("practice-feedback").hidden = true;
     renderAttemptList(history.attempts, null, false);
@@ -434,6 +438,37 @@ byId("sharing").addEventListener("click", () => perform(async () => {
   await openSession(current.session_id);
 }));
 byId("question-select").addEventListener("change", () => selectQuestion(Number(byId("question-select").value)));
+byId("generate-question").addEventListener("click", () => {
+  const form = byId("generate-form");
+  form.hidden = !form.hidden;
+  if (!form.hidden) byId("generate-focus").focus();
+});
+byId("generate-cancel").addEventListener("click", () => {
+  byId("generate-form").hidden = true;
+});
+byId("generate-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  perform(async () => {
+    notify("Generating a tailored practice question…");
+    const id = state.session.session.session_id;
+    const rawDifficulty = byId("generate-difficulty").value;
+    const payload = {
+      focus: byId("generate-focus").value.trim() || null,
+      difficulty: rawDifficulty ? Number(rawDifficulty) : null,
+      question_type: byId("generate-type").value,
+    };
+    const result = await api(`/sessions/${id}/questions/generate`, "POST", payload);
+    byId("generate-form").hidden = true;
+    byId("generate-focus").value = "";
+    byId("practice-hint").hidden = true;
+    byId("practice-hint").replaceChildren();
+    byId("practice-feedback").hidden = true;
+    byId("practice-feedback").replaceChildren();
+    state.questionId = result.question.question_id;
+    await openSession(id);
+    notify("");
+  });
+});
 byId("hint-button").addEventListener("click", () => perform(async () => {
   if (state.questionId === null) return;
   notify("Getting a hint…");

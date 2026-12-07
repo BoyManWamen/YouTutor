@@ -1,6 +1,7 @@
 """SQLite operations for YouTutor. Open an existing Checkpoint3-dbase.sqlite3 file."""
 
 from contextlib import contextmanager
+import json
 from pathlib import Path
 import re
 import sqlite3
@@ -325,6 +326,16 @@ class YouTutorDB:
         ).fetchone()
         if row is None:
             raise ValueError("This session is private or outside your active courses.")
+        attempts = self._rows(
+            """SELECT a.attempt_no, a.question_id, q.prompt, a.response, a.is_correct,
+                      a.feedback, a.submitted_at
+               FROM QuestionAttempts AS a
+               JOIN PracticeQuestions AS q ON q.question_id = a.question_id
+               WHERE a.session_id = ? ORDER BY a.attempt_no""",
+            (session_id,),
+        )
+        for attempt in attempts:
+            attempt["prompt"], _ = self._split_prompt(attempt["prompt"])
         return {
             "session": dict(row),
             "messages": self._rows(
@@ -332,15 +343,31 @@ class YouTutorDB:
                    WHERE session_id = ? ORDER BY message_no""",
                 (session_id,),
             ),
-            "attempts": self._rows(
-                """SELECT a.attempt_no, a.question_id, q.prompt, a.response, a.is_correct,
-                          a.feedback, a.submitted_at
-                   FROM QuestionAttempts AS a
-                   JOIN PracticeQuestions AS q ON q.question_id = a.question_id
-                   WHERE a.session_id = ? ORDER BY a.attempt_no""",
-                (session_id,),
-            ),
+            "attempts": attempts,
         }
+
+    _CHOICE_MARKER = "\n<!--choices:"
+
+    @classmethod
+    def _split_prompt(cls, raw_prompt):
+        """Separate an optional embedded choices payload from a question prompt."""
+        if cls._CHOICE_MARKER in raw_prompt and raw_prompt.endswith("-->"):
+            text, suffix = raw_prompt.rsplit(cls._CHOICE_MARKER, 1)
+            try:
+                choices = json.loads(suffix[:-3])
+                if isinstance(choices, list) and choices:
+                    return text, choices
+            except ValueError:
+                pass
+        return raw_prompt, None
+
+    @classmethod
+    def _encode_prompt(cls, prompt, choices):
+        """Embed optional multiple-choice options in the prompt without altering the schema."""
+        clean = prompt.strip()
+        if not choices:
+            return clean
+        return f"{clean}{cls._CHOICE_MARKER}{json.dumps(choices, separators=(',', ':'))}-->"
 
     _QUESTION_CHOICES = {
         6: [
@@ -398,8 +425,37 @@ class YouTutorDB:
             (session_id, session["topic_id"]),
         )
         for row in rows:
-            row["choices"] = self._QUESTION_CHOICES.get(row["question_id"])
+            clean_prompt, embedded_choices = self._split_prompt(row["prompt"])
+            row["prompt"] = clean_prompt
+            row["choices"] = self._QUESTION_CHOICES.get(row["question_id"]) or embedded_choices
         return rows
+
+    def create_question(self, student_id, session_id, generated):
+        """Save an AI-generated practice question for the active session's topic."""
+        prompt = generated["prompt"].strip()
+        answer_key = generated["answer_key"].strip()
+        explanation = generated["explanation"].strip()
+        difficulty = generated["difficulty"]
+        choices = generated.get("choices") or None
+        if not prompt or not answer_key or not explanation or not 1 <= difficulty <= 5:
+            raise ValueError("Generated question details are incomplete.")
+        with self._write():
+            session = self._session(student_id, session_id, active=True)
+            self._enrollment(student_id, session["course_id"])
+            stored_prompt = self._encode_prompt(prompt, choices)
+            cursor = self.connection.execute(
+                """INSERT INTO PracticeQuestions (topic_id, prompt, answer_key, explanation, difficulty)
+                   VALUES (?, ?, ?, ?, ?)""",
+                (session["topic_id"], stored_prompt, answer_key, explanation, difficulty),
+            )
+            return {
+                "question_id": cursor.lastrowid,
+                "prompt": prompt,
+                "difficulty": difficulty,
+                "attempts": 0,
+                "solved": 0,
+                "choices": choices,
+            }
 
     @staticmethod
     def _answer_key(text):
@@ -448,7 +504,9 @@ class YouTutorDB:
         ).fetchone()
         if question is None:
             raise ValueError("Choose a question from this session's topic.")
-        return dict(question)
+        data = dict(question)
+        data["prompt"], _ = self._split_prompt(data["prompt"])
+        return data
 
     def submit_answer(self, student_id, session_id, question_id, response,
                       assessment=None, expected_message_no=None):
@@ -492,11 +550,12 @@ class YouTutorDB:
                 "SELECT COALESCE(MAX(message_no), 0) + 1 FROM AIMessages WHERE session_id = ?",
                 (session_id,),
             ).fetchone()[0]
+            clean_prompt, _ = self._split_prompt(question["prompt"])
             self.connection.executemany(
                 """INSERT INTO AIMessages (session_id, message_no, role, content)
                    VALUES (?, ?, ?, ?)""",
                 [
-                    (session_id, message_no, "assistant", question["prompt"]),
+                    (session_id, message_no, "assistant", clean_prompt),
                     (session_id, message_no + 1, "student", response),
                     (session_id, message_no + 2, "assistant",
                      f"{feedback} Answer: {question['answer_key']}"),
