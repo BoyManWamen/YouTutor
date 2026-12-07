@@ -1,310 +1,246 @@
-"""Run `python yoututor_app.py` and select a sample student to study.
+"""YouTutor web application.
 
-Use --database PATH to open another populated YouTutor database.
+Install with python -m pip install -r requirements.txt, then run python yoututor_app.py.
+In PowerShell, set $env:GEMINI_API_KEY="YOUR_GEMINI_API_KEY" before running.
+Replace the placeholder with a real key for live tutoring.
+GEMINI_MODEL selects a different supported model. Open http://127.0.0.1:5000.
 """
 
 import argparse
+import hmac
 from pathlib import Path
+import secrets
 import sqlite3
-import sys
-import textwrap
 
-from yoututor_db import YouTutorDB
+from flask import Flask, g, jsonify, render_template, request, session
+from werkzeug.exceptions import HTTPException
 
-
-class CancelInput(Exception):
-    """Return to the menu when a required prompt is left blank."""
+from gemini_tutor import GeminiError, GeminiTutor
+from yoututor_db import SessionChangedError, YouTutorDB
 
 
-def ask(prompt):
-    """Read a nonempty value, or cancel the current operation."""
-    value = input(prompt).strip()
-    if not value:
-        raise CancelInput
-    return value
+def create_app(database=None, tutor=None):
+    """Create a local web app with a separate SQLite connection for each request."""
+    app = Flask(__name__)
+    app.config.update(
+        SECRET_KEY=secrets.token_hex(32),
+        DATABASE=Path(database) if database else Path(__file__).with_name("Checkpoint3-dbase.sqlite3"),
+        MAX_CONTENT_LENGTH=32768,
+        SESSION_COOKIE_HTTPONLY=True,
+        SESSION_COOKIE_SAMESITE="Strict",
+        TRUSTED_HOSTS=["localhost", "127.0.0.1"],
+    )
+    app.extensions["tutor"] = tutor if tutor is not None else GeminiTutor()
 
+    def db():
+        if "database" not in g:
+            g.database = YouTutorDB(app.config["DATABASE"])
+        return g.database
 
-def ask_id(prompt, optional=False):
-    """Read a positive integer ID, with optional blank input."""
-    while True:
-        value = input(prompt).strip()
-        if not value:
-            if optional:
-                return None
-            raise CancelInput
-        try:
-            number = int(value)
-            if number > 0:
-                return number
-        except ValueError:
-            pass
-        print("Enter a positive whole number.")
+    def student():
+        student_id = session.get("student_id")
+        if student_id is None:
+            raise PermissionError("Choose a student to continue.")
+        db()._student(student_id)
+        return student_id
 
+    def body():
+        data = request.get_json()
+        if not isinstance(data, dict):
+            raise ValueError("Send a JSON object for this action.")
+        return data
 
-def ask_choice(prompt, choices):
-    """Read one of the displayed numbered choices."""
-    while True:
-        value = ask(prompt)
-        if value in choices:
-            return value
-        print("Choose one of the displayed options.")
+    def integer(data, key, minimum=1, optional=False):
+        value = data.get(key)
+        if optional and value is None:
+            return None
+        if type(value) is not int or value < minimum:
+            raise ValueError(f"Choose a valid {key.replace('_', ' ')}.")
+        return value
 
+    def answer(data, key):
+        value = data.get(key)
+        if not isinstance(value, str) or not value.strip() or len(value) > 4000:
+            raise ValueError("Enter between 1 and 4,000 characters.")
+        return value.strip()
 
-def table(rows, columns):
-    """Print bounded columns for catalog and report results."""
-    if not rows:
-        print("No matching records.")
-        return
-    rendered = []
-    for row in rows:
-        values = []
-        for key, label, limit in columns:
-            value = row[key]
-            text = "-" if value is None else str(value)
-            values.append(textwrap.shorten(text, width=limit, placeholder="..."))
-        rendered.append(values)
-    widths = []
-    for index, (_, label, _) in enumerate(columns):
-        widths.append(max(len(label), max(len(row[index]) for row in rendered)))
-    print("  ".join(label.ljust(width) for (_, label, _), width in zip(columns, widths)))
-    print("  ".join("-" * width for width in widths))
-    for row in rendered:
-        print("  ".join(value.ljust(width) for value, width in zip(row, widths)))
+    @app.before_request
+    def check_request():
+        if request.path.startswith("/api/") and request.method not in ("GET", "HEAD", "OPTIONS"):
+            expected = session.get("csrf", "")
+            supplied = request.headers.get("X-CSRF-Token", "")
+            if not expected or not hmac.compare_digest(expected, supplied):
+                return jsonify(error="Refresh the page before trying this action."), 403
 
+    @app.teardown_appcontext
+    def close_database(error):
+        connection = g.pop("database", None)
+        if connection is not None:
+            connection.close()
 
-def choose_student(database):
-    """Choose an active sample student for the current study session."""
-    students = database.students()
-    if not students:
-        raise ValueError("There are no active students in this database.")
-    table(students, [("student_id", "ID", 8), ("name", "Student", 30)])
-    by_id = {student["student_id"]: student for student in students}
-    while True:
-        student_id = ask_id("Student ID (blank exits): ")
-        if student_id in by_id:
-            return by_id[student_id]
-        print("Choose an active student from the list.")
+    @app.after_request
+    def response_headers(response):
+        response.headers["Cache-Control"] = "no-store"
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Content-Security-Policy"] = (
+            "default-src 'self'; script-src 'self'; style-src 'self'; "
+            "img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'"
+        )
+        return response
 
+    @app.errorhandler(SessionChangedError)
+    def changed(error):
+        return jsonify(error=str(error)), 409
 
-def show_courses(database, student_id):
-    """Show courses and the selected student's enrollment status."""
-    table(database.courses(student_id), [
-        ("course_id", "ID", 8), ("course_code", "Course", 12),
-        ("title", "Title", 36), ("enrollment", "Enrollment", 12),
-        ("topics", "Topics", 8),
-    ])
+    @app.errorhandler(ValueError)
+    def invalid(error):
+        return jsonify(error=str(error)), 400
 
+    @app.errorhandler(PermissionError)
+    def forbidden(error):
+        return jsonify(error=str(error)), 403
 
-def show_sessions(database, student_id):
-    """List the current student's saved sessions."""
-    table(database.sessions(student_id), [
-        ("session_id", "ID", 8), ("course_code", "Course", 12),
-        ("topic", "Topic", 26), ("status", "Status", 12),
-        ("share_status", "Sharing", 10), ("attempts", "Attempts", 8),
-    ])
+    @app.errorhandler(GeminiError)
+    def unavailable(error):
+        return jsonify(error=str(error)), 503
 
+    @app.errorhandler(sqlite3.Error)
+    def database_error(error):
+        app.logger.error("Database action failed: %s", error)
+        return jsonify(error="The database action could not be completed. Please try again."), 503
 
-def browse_catalog(database, student_id):
-    show_courses(database, student_id)
-    course_id = ask_id("Course ID to view topics: ")
-    table(database.topics(student_id, course_id), [
-        ("topic_id", "ID", 8), ("sequence_no", "Order", 8),
-        ("title", "Topic", 40), ("questions", "Questions", 10),
-    ])
+    @app.errorhandler(sqlite3.IntegrityError)
+    def constraint_error(error):
+        return jsonify(error=str(error)), 400
 
+    @app.errorhandler(HTTPException)
+    def http_error(error):
+        return jsonify(error=error.description), error.code
 
-def change_enrollment(database, student_id):
-    show_courses(database, student_id)
-    course_id = ask_id("Course ID: ")
-    choice = ask_choice("1. Enroll / reactivate  2. Withdraw: ", {"1", "2"})
-    status = {"1": "active", "2": "withdrawn"}[choice]
-    database.set_enrollment(student_id, course_id, status)
-    print(f"Enrollment is now {status}.")
+    @app.get("/")
+    def index():
+        return render_template("index.html")
 
+    @app.get("/api/bootstrap")
+    def bootstrap():
+        token = session.setdefault("csrf", secrets.token_urlsafe(24))
+        users = db().students()
+        current = next((row for row in users if row["student_id"] == session.get("student_id")), None)
+        return jsonify(students=users, student=current, csrf=token,
+                       gemini_configured=app.extensions["tutor"].configured,
+                       model=app.extensions["tutor"].model)
 
-def start_session(database, student_id):
-    show_courses(database, student_id)
-    course_id = ask_id("Course ID: ")
-    topics = database.topics(student_id, course_id)
-    table(topics, [
-        ("topic_id", "ID", 8), ("sequence_no", "Order", 8),
-        ("title", "Topic", 40), ("questions", "Questions", 10),
-    ])
-    topic_id = ask_id("Topic ID: ")
-    if topic_id not in {topic["topic_id"] for topic in topics}:
-        raise ValueError("Choose a topic from the selected course.")
-    parent_id = ask_id("Shared source session ID (blank starts a new session): ", optional=True)
-    session_id = database.start_session(student_id, topic_id, parent_id)
-    print(f"Started private session {session_id}.")
+    @app.post("/api/student")
+    def select_student():
+        student_id = integer(body(), "student_id")
+        db()._student(student_id)
+        session["student_id"] = student_id
+        return jsonify(ok=True)
 
+    @app.post("/api/exit")
+    def exit_student():
+        session.pop("student_id", None)
+        return jsonify(ok=True)
 
-def session_history(database, student_id):
-    show_sessions(database, student_id)
-    session_id = ask_id("Session ID to read: ")
-    history = database.conversation(student_id, session_id)
-    session = history["session"]
-    print(f"\nSession {session_id} - {session['topic']} ({session['status']})")
-    if history["messages"]:
-        for message in history["messages"]:
-            print(f"\n{message['message_no']}. {message['role']}  {message['created_at']}")
-            print(message["content"])
-    else:
-        print("No saved conversation yet.")
-    print("\nPractice attempts")
-    for attempt in history["attempts"]:
-        outcome = "Correct" if attempt["is_correct"] else "Incorrect"
-        print(f"\nAttempt {attempt['attempt_no']} - {outcome}")
-        print(attempt["prompt"])
-        print(f"Response: {attempt['response']}")
-        if attempt["feedback"]:
-            print(attempt["feedback"])
-    if not history["attempts"]:
-        print("No practice attempts yet.")
+    @app.get("/api/courses")
+    def courses():
+        return jsonify(courses=db().courses(student()))
 
+    @app.get("/api/courses/<int:course_id>/topics")
+    def topics(course_id):
+        return jsonify(topics=db().topics(student(), course_id))
 
-def practice(database, student_id):
-    show_sessions(database, student_id)
-    session_id = ask_id("Active session ID: ")
-    questions = database.questions(student_id, session_id)
-    table(questions, [
-        ("question_id", "ID", 8), ("prompt", "Question", 66),
-        ("difficulty", "Level", 8), ("attempts", "Attempts", 8),
-    ])
-    if not questions:
-        return
-    by_id = {question["question_id"]: question for question in questions}
-    question_id = ask_id("Question ID: ")
-    if question_id not in by_id:
-        raise ValueError("Choose a question from this session's topic.")
-    print("\n" + by_id[question_id]["prompt"])
-    print("Use a short answer. Capitalization and extra spaces are ignored.")
-    response = ask("Your answer: ")
-    result = database.submit_answer(student_id, session_id, question_id, response)
-    outcome = "Correct" if result["is_correct"] else "Incorrect"
-    print(f"{outcome}. Saved attempt {result['attempt_no']}.")
-    print(f"Answer: {result['answer_key']}")
-    print(result["explanation"])
+    @app.post("/api/enrollment")
+    def enrollment():
+        data = body()
+        db().set_enrollment(student(), integer(data, "course_id"), data.get("status"))
+        return jsonify(ok=True)
 
+    @app.get("/api/sessions")
+    def sessions():
+        current = student()
+        return jsonify(sessions=db().sessions(current), shared=db().shared_sessions(current))
 
-def complete_session(database, student_id):
-    show_sessions(database, student_id)
-    session_id = ask_id("Active session ID to complete: ")
-    database.complete_session(student_id, session_id)
-    print(f"Session {session_id} completed.")
+    @app.post("/api/sessions")
+    def start_session():
+        data = body()
+        session_id = db().start_session(student(), integer(data, "topic_id"),
+                                        integer(data, "parent_session_id", optional=True))
+        return jsonify(session_id=session_id), 201
 
+    @app.get("/api/sessions/<int:session_id>")
+    def conversation(session_id):
+        return jsonify(db().conversation(student(), session_id))
 
-def change_sharing(database, student_id):
-    show_sessions(database, student_id)
-    session_id = ask_id("Completed session ID: ")
-    choice = ask_choice("1. Share  2. Make private: ", {"1", "2"})
-    database.set_sharing(student_id, session_id, choice == "1")
-    status = "shared" if choice == "1" else "private"
-    print(f"Session {session_id} is now {status}.")
+    @app.post("/api/sessions/<int:session_id>/chat")
+    def chat(session_id):
+        data = body()
+        current = student()
+        prompt = answer(data, "message")
+        version = integer(data, "expected_message_no", minimum=0)
+        history = db().tutor_context(current, session_id)
+        db()._check_message_version(session_id, version)
+        reply = app.extensions["tutor"].reply(history, prompt)
+        db().save_exchange(current, session_id, prompt, reply, version)
+        return jsonify(reply=reply), 201
 
+    @app.get("/api/sessions/<int:session_id>/questions")
+    def questions(session_id):
+        return jsonify(questions=db().questions(student(), session_id))
 
-def browse_shared(database, student_id):
-    table(database.shared_sessions(student_id), [
-        ("session_id", "ID", 8), ("course_code", "Course", 12),
-        ("topic", "Topic", 30), ("shared_by", "Shared by", 24),
-        ("forks", "Forks", 8),
-    ])
+    @app.post("/api/sessions/<int:session_id>/attempts")
+    def practice(session_id):
+        data = body()
+        current = student()
+        question_id = integer(data, "question_id")
+        response = answer(data, "response")
+        version = integer(data, "expected_message_no", minimum=0)
+        question = db().practice_question(current, session_id, question_id)
+        db()._check_message_version(session_id, version)
+        assessment = app.extensions["tutor"].grade(question, response)
+        result = db().submit_answer(current, session_id, question_id, response,
+                                    assessment=assessment, expected_message_no=version)
+        return jsonify(result), 201
 
+    @app.post("/api/sessions/<int:session_id>/complete")
+    def complete(session_id):
+        db().complete_session(student(), session_id)
+        return jsonify(ok=True)
 
-def topic_progress(database, student_id):
-    table(database.progress(student_id), [
-        ("course_code", "Course", 12), ("topic", "Topic", 30),
-        ("attempts", "Attempts", 8), ("correct_answers", "Correct", 8),
-        ("accuracy_pct", "Accuracy %", 10), ("progress", "Progress", 16),
-    ])
+    @app.post("/api/sessions/<int:session_id>/sharing")
+    def sharing(session_id):
+        shared = body().get("shared")
+        db().set_sharing(student(), session_id, shared)
+        return jsonify(ok=True)
 
+    @app.delete("/api/sessions/<int:session_id>")
+    def delete_session(session_id):
+        db().delete_session(student(), session_id)
+        return jsonify(ok=True)
 
-def course_leaderboard(database, student_id):
-    show_courses(database, student_id)
-    course_id = ask_id("Course ID: ")
-    table(database.leaderboard(student_id, course_id), [
-        ("rank", "Rank", 8), ("name", "Student", 30),
-        ("attempts", "Attempts", 8), ("correct_answers", "Correct", 8),
-        ("accuracy_pct", "Accuracy %", 10),
-    ])
+    @app.get("/api/progress")
+    def progress():
+        return jsonify(progress=db().progress(student()))
 
-
-def delete_session(database, student_id):
-    show_sessions(database, student_id)
-    session_id = ask_id("Private session ID to delete: ")
-    print("This also deletes the session's messages and practice attempts.")
-    confirmation = ask("Type DELETE to confirm: ")
-    if confirmation != "DELETE":
-        print("Deletion cancelled.")
-        return
-    database.delete_session(student_id, session_id)
-    print(f"Deleted session {session_id}.")
-
-
-OPERATIONS = {
-    "1": ("Browse courses and topics", browse_catalog),
-    "2": ("Change course enrollment", change_enrollment),
-    "3": ("Start or fork a session", start_session),
-    "4": ("Read session history", session_history),
-    "5": ("Practice a question", practice),
-    "6": ("Complete a session", complete_session),
-    "7": ("Change session sharing", change_sharing),
-    "8": ("Browse shared sessions", browse_shared),
-    "9": ("View topic progress", topic_progress),
-    "10": ("View course leaderboard", course_leaderboard),
-    "11": ("Delete a private session", delete_session),
-}
+    return app
 
 
 def main():
-    """Open the selected database and run the numbered study menu."""
-    parser = argparse.ArgumentParser(description="YouTutor course and practice menu.")
-    parser.add_argument("--database", type=Path,
-                        default=Path(__file__).with_name("Checkpoint3-dbase.sqlite3"),
-                        help="populated SQLite database (default: beside this script)")
-    parser.add_argument("--student", type=int, help="active sample student ID to select at startup")
+    """Launch the app on the local computer using the populated submission database."""
+    parser = argparse.ArgumentParser(description="YouTutor web app with Gemini and SQLite.")
+    parser.add_argument("--database", type=Path, help="populated YouTutor SQLite file")
+    parser.add_argument("--port", type=int, default=5000, help="local web server port")
     args = parser.parse_args()
+    if not 1 <= args.port <= 65535:
+        parser.error("port must be between 1 and 65535")
+    app = create_app(args.database)
     try:
-        database = YouTutorDB(args.database)
-    except (OSError, sqlite3.Error, ValueError) as error:
-        print(f"Could not open YouTutor: {error}", file=sys.stderr)
-        return 1
-    try:
-        print("YouTutor\nChoose a sample student. Leave a required prompt blank to go back.")
-        if args.student is None:
-            student = choose_student(database)
-        else:
-            students = {row["student_id"]: row for row in database.students()}
-            if args.student not in students:
-                print("Choose an active student ID with --student.", file=sys.stderr)
-                return 1
-            student = students[args.student]
-        while True:
-            print(f"\nYouTutor - {student['name']}")
-            for number, (label, _) in OPERATIONS.items():
-                print(f"{number}. {label}")
-            print("12. Switch student\n0. Exit")
-            try:
-                choice = ask_choice("Choose an option: ", set(OPERATIONS) | {"0", "12"})
-                if choice == "0":
-                    break
-                if choice == "12":
-                    student = choose_student(database)
-                else:
-                    OPERATIONS[choice][1](database, student["student_id"])
-            except CancelInput:
-                continue
-            except (ValueError, sqlite3.Error) as error:
-                print(f"Could not complete that operation: {error}")
-    except (EOFError, KeyboardInterrupt, CancelInput):
-        print()
-    except (ValueError, sqlite3.Error) as error:
-        print(f"Could not continue: {error}", file=sys.stderr)
-        return 1
-    finally:
-        database.close()
-    print("Goodbye.")
-    return 0
+        check = YouTutorDB(app.config["DATABASE"])
+        check.close()
+    except (ValueError, sqlite3.Error, OSError) as error:
+        parser.error(str(error))
+    app.run(host="127.0.0.1", port=args.port, debug=False)
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    main()
