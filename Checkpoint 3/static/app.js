@@ -96,7 +96,7 @@ async function bootstrap() {
 async function loadCourses() {
   state.courses = (await api("/courses")).courses;
   byId("course-select").replaceChildren(...state.courses.map((course) => {
-    const option = node("option", `${course.course_code} — ${course.title}`);
+    const option = node("option", `${course.course_code} - ${course.title}`);
     option.value = course.course_id;
     return option;
   }));
@@ -115,7 +115,7 @@ async function loadTopics() {
   list.replaceChildren();
   if (!state.course) return;
   const active = state.course.enrollment === "active";
-  const enrolledDate = state.course.enrolled_at ? ` · ${formatTime(state.course.enrolled_at)}` : "";
+  const enrolledDate = state.course.enrolled_at ? ` - ${formatTime(state.course.enrolled_at)}` : "";
   byId("enrollment-status").textContent = (active ? "Enrolled" : state.course.enrollment) + enrolledDate;
   byId("enrollment-button").textContent = active ? "Withdraw from course" : "Enroll in course";
   byId("toggle-add-topic").disabled = !active;
@@ -156,7 +156,7 @@ async function loadSessions(tab = "own") {
   filterSelect.replaceChildren(
     allOption,
     ...availableCourses.map((course) => {
-      const option = node("option", `${course.course_code} — ${course.title}`);
+      const option = node("option", `${course.course_code} - ${course.title}`);
       option.value = course.course_id;
       return option;
     })
@@ -181,7 +181,7 @@ async function loadSessions(tab = "own") {
   list.replaceChildren();
   let currentGroup = null;
   for (const row of rows) {
-    const groupLabel = `${row.course_code} — ${row.course_title}`;
+    const groupLabel = `${row.course_code} - ${row.course_title}`;
     if (groupLabel !== currentGroup) {
       currentGroup = groupLabel;
       list.append(node("h2", groupLabel, "session-group-title"));
@@ -189,13 +189,13 @@ async function loadSessions(tab = "own") {
     const container = node("div", undefined, "session-row");
     const button = node("button");
     button.type = "button";
-    button.append(node("strong", `${row.topic} · Session ${row.session_id}`));
-    const forkText = row.forks ? ` · ${row.forks} ${row.forks === 1 ? "fork" : "forks"}` : "";
-    const parentText = tab === "forked" ? ` · Forked from session ${row.parent_session_id}` : "";
-    const timeText = row.started_at ? ` · ${formatTime(row.started_at)}` : "";
+    button.append(node("strong", `${row.topic} - Session ${row.session_id}`));
+    const forkText = row.forks ? ` - ${row.forks} ${row.forks === 1 ? "fork" : "forks"}` : "";
+    const parentText = tab === "forked" ? ` - Forked from session ${row.parent_session_id}` : "";
+    const timeText = row.started_at ? ` - ${formatTime(row.started_at)}` : "";
     const details = tab === "shared"
-      ? `Shared by ${row.shared_by} · ${row.forks} ${row.forks === 1 ? "fork" : "forks"}${timeText}`
-      : `${row.status} · ${row.share_status} · ${row.attempts} ${row.attempts === 1 ? "attempt" : "attempts"}${parentText}${forkText}${timeText}`;
+      ? `Shared by ${row.shared_by} - ${row.forks} ${row.forks === 1 ? "fork" : "forks"}${timeText}`
+      : `${row.status} - ${row.share_status} - ${row.attempts} ${row.attempts === 1 ? "attempt" : "attempts"}${parentText}${forkText}${timeText}`;
     button.append(node("p", details, "muted"));
     button.addEventListener("click", () => perform(() => openSession(row.session_id)));
     container.append(button);
@@ -231,7 +231,7 @@ function renderAttemptList(attempts, questionId = null, active = false) {
 
   if (active && questionId !== null) {
     const qIndex = state.questions.findIndex((item) => item.question_id === questionId);
-    heading.textContent = qIndex >= 0 ? `Saved attempts · Q${qIndex + 1}` : "Saved attempts";
+    heading.textContent = qIndex >= 0 ? `Saved attempts - Q${qIndex + 1}` : "Saved attempts";
   } else {
     heading.textContent = "Saved attempts";
   }
@@ -239,7 +239,7 @@ function renderAttemptList(attempts, questionId = null, active = false) {
   for (const attempt of [...filtered].reverse()) {
     const item = node("div", undefined, "attempt");
     const head = node("div", undefined, "attempt-head");
-    const timeLabel = attempt.submitted_at ? ` · ${formatTime(attempt.submitted_at)}` : "";
+    const timeLabel = attempt.submitted_at ? ` - ${formatTime(attempt.submitted_at)}` : "";
     head.append(
       node("strong", `Attempt ${attempt.attempt_no}${timeLabel}`),
       node("span", attempt.is_correct ? "Correct" : "Review", `attempt-badge ${attempt.is_correct ? "correct" : "incorrect"}`)
@@ -286,7 +286,7 @@ function renderQuestionControls() {
   }
 
   tabs.replaceChildren(...state.questions.map((question, index) => {
-    const marker = question.solved ? " ✓" : question.attempts > 0 ? " •" : "";
+    const marker = question.solved ? " Solved" : question.attempts > 0 ? " Tried" : "";
     const btn = node("button", `Q${index + 1}${marker}`, `question-tab${question.solved ? " solved" : ""}`);
     btn.type = "button";
     btn.setAttribute("role", "tab");
@@ -297,8 +297,8 @@ function renderQuestionControls() {
   }));
 
   select.replaceChildren(...state.questions.map((question, index) => {
-    const marker = question.solved ? " · Solved" : question.attempts > 0 ? ` · ${question.attempts} tries` : "";
-    const option = node("option", `Q${index + 1} · Level ${question.difficulty}${marker}`);
+    const marker = question.solved ? " - Solved" : question.attempts > 0 ? ` - ${question.attempts} tries` : "";
+    const option = node("option", `Q${index + 1} - Level ${question.difficulty}${marker}`);
     option.value = question.question_id;
     return option;
   }));
@@ -323,7 +323,7 @@ function showPracticeFeedback(result) {
   const box = byId("practice-feedback");
   box.replaceChildren();
   box.className = `feedback-card ${result.is_correct ? "is-correct" : "is-review"}`;
-  box.append(node("div", result.is_correct ? "✓ Correct" : "Keep going", "feedback-badge"));
+  box.append(node("div", result.is_correct ? "Correct" : "Keep going", "feedback-badge"));
   const body = node("div", undefined, "formatted-block");
   renderFormattedText(body, result.feedback);
   box.append(body);
@@ -364,13 +364,13 @@ async function openSession(sessionId) {
   const session = history.session;
   const owned = session.student_id === state.student.student_id;
   const active = owned && session.status === "active" && Boolean(session.enrolled);
-  byId("session-meta").textContent = `${session.course_code} · Session ${session.session_id}`;
+  byId("session-meta").textContent = `${session.course_code} - Session ${session.session_id}`;
   byId("session-title").textContent = session.topic;
   const sessionTimes = [
     session.started_at ? `Started ${formatTime(session.started_at)}` : "",
     session.ended_at ? `Ended ${formatTime(session.ended_at)}` : "",
-  ].filter(Boolean).join(" · ");
-  byId("session-status").textContent = `${session.status} · ${session.share_status}${session.parent_session_id ? ` · Forked from session ${session.parent_session_id}` : ""}${sessionTimes ? ` · ${sessionTimes}` : ""}`;
+  ].filter(Boolean).join(" - ");
+  byId("session-status").textContent = `${session.status} - ${session.share_status}${session.parent_session_id ? ` - Forked from session ${session.parent_session_id}` : ""}${sessionTimes ? ` - ${sessionTimes}` : ""}`;
   byId("complete").hidden = !owned || session.status !== "active";
   byId("sharing").hidden = !owned || session.status !== "completed";
   byId("sharing").textContent = session.share_status === "shared" ? "Make private" : "Share session";
@@ -393,7 +393,7 @@ async function openSession(sessionId) {
     const content = node("div", undefined, "content");
     renderFormattedText(content, message.content);
     const author = message.role === "student" ? "Student" : "Tutor";
-    const timeLabel = message.created_at ? ` · ${formatTime(message.created_at)}` : "";
+    const timeLabel = message.created_at ? ` - ${formatTime(message.created_at)}` : "";
     item.append(node("div", `${author}${timeLabel}`, "author"), content);
     messages.append(item);
   }
@@ -435,7 +435,7 @@ function showQuestion() {
       : question.attempts === 0
         ? "Not tried"
         : `${question.attempts} ${question.attempts === 1 ? "attempt" : "attempts"}`;
-    byId("question-meta").textContent = `Level ${question.difficulty} · ${status}`;
+    byId("question-meta").textContent = `Level ${question.difficulty} - ${status}`;
     renderFormattedText(byId("question-prompt"), question.prompt);
 
     const choices = Array.isArray(question.choices) ? question.choices : null;
@@ -523,7 +523,7 @@ async function loadProgress() {
   byId("progress-rows").replaceChildren();
   for (const row of progressResult.progress) {
     const tr = node("tr");
-    for (const value of [row.course_code, row.topic, row.attempts, row.correct_answers, row.accuracy_pct === null ? "—" : `${row.accuracy_pct}%`, row.progress]) {
+    for (const value of [row.course_code, row.topic, row.attempts, row.correct_answers, row.accuracy_pct === null ? " - " : `${row.accuracy_pct}%`, row.progress]) {
       tr.append(node("td", String(value)));
     }
     byId("progress-rows").append(tr);
@@ -540,7 +540,7 @@ async function loadProgress() {
   const select = byId("leaderboard-course");
   const prev = select.value;
   select.replaceChildren(...activeCourses.map((course) => {
-    const option = node("option", `${course.course_code} — ${course.title}`);
+    const option = node("option", `${course.course_code} - ${course.title}`);
     option.value = course.course_id;
     return option;
   }));
@@ -602,7 +602,7 @@ async function openNewSessionForm() {
   const activeCourses = state.courses.filter((course) => course.enrollment === "active");
   const courseSelect = byId("session-course-select");
   courseSelect.replaceChildren(...activeCourses.map((course) => {
-    const option = node("option", `${course.course_code} — ${course.title}`);
+    const option = node("option", `${course.course_code} - ${course.title}`);
     option.value = course.course_id;
     return option;
   }));
@@ -679,7 +679,7 @@ byId("generate-cancel").addEventListener("click", () => {
 byId("generate-form").addEventListener("submit", (event) => {
   event.preventDefault();
   perform(async () => {
-    notify("Generating a tailored practice question…");
+    notify("Generating a tailored practice question.");
     const id = state.session.session.session_id;
     const rawDifficulty = byId("generate-difficulty").value;
     const payload = {
@@ -701,7 +701,7 @@ byId("generate-form").addEventListener("submit", (event) => {
 });
 byId("hint-button").addEventListener("click", () => perform(async () => {
   if (state.questionId === null) return;
-  notify("Getting a hint…");
+  notify("Getting a hint.");
   const id = state.session.session.session_id;
   const result = await api(`/sessions/${id}/hint`, "POST", { question_id: state.questionId });
   const box = byId("practice-hint");
@@ -712,7 +712,7 @@ byId("hint-button").addEventListener("click", () => perform(async () => {
 byId("chat-form").addEventListener("submit", (event) => {
   event.preventDefault();
   perform(async () => {
-    notify("Gemini is thinking…");
+    notify("Gemini is thinking.");
     const id = state.session.session.session_id;
     await api(`/sessions/${id}/chat`, "POST", { message: byId("message").value, expected_message_no: messageVersion() });
     byId("message").value = "";
@@ -730,7 +730,7 @@ byId("practice-form").addEventListener("submit", (event) => {
       notify("Choose or enter an answer before submitting.", true);
       return;
     }
-    notify(state.gemini ? "Gemini is reviewing your answer…" : "Checking your answer…");
+    notify(state.gemini ? "Gemini is reviewing your answer." : "Checking your answer.");
     const id = state.session.session.session_id;
     const result = await api(`/sessions/${id}/attempts`, "POST", {
       question_id: state.questionId, response: responseText,

@@ -301,7 +301,7 @@ class YouTutorDB:
         lead = cls._TOPIC_STARTERS.get(topic["topic"])
         if lead is None:
             lead = (
-                f"Welcome to **{topic['topic']}** ({topic['course_code']} — {topic['course_title']}). "
+                f"Welcome to **{topic['topic']}** ({topic['course_code']} - {topic['course_title']}). "
                 "Ask a question below to start exploring this topic."
             )
         else:
