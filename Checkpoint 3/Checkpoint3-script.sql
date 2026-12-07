@@ -236,4 +236,21 @@ WHERE session_id = :session_id AND student_id = :student_id AND share_status = '
       WHERE child.parent_session_id = :session_id
   );
 
+-- Create a custom topic using the next sequence number in the selected course.
+.parameter set :custom_title "'Checkpoint 3 Review'"
+INSERT INTO Topics (course_id, title, sequence_no)
+SELECT :course_id, :custom_title, COALESCE(MAX(sequence_no), 0) + 1
+FROM Topics
+WHERE course_id = :course_id;
+.parameter set :custom_topic_id "(SELECT last_insert_rowid())"
+
+-- Save a validated generated free-response question in the topic's question bank.
+.parameter set :generated_prompt "'What do parameterized queries help prevent?'"
+.parameter set :generated_answer "'SQL injection'"
+.parameter set :generated_explanation "'Binding values keeps user input separate from SQL syntax.'"
+.parameter set :generated_difficulty 1
+INSERT INTO PracticeQuestions (topic_id, prompt, answer_key, explanation, difficulty)
+VALUES (:custom_topic_id, :generated_prompt, :generated_answer,
+        :generated_explanation, :generated_difficulty);
+
 ROLLBACK;
