@@ -173,6 +173,12 @@ def create_app(database=None, tutor=None):
     def topics(course_id):
         return jsonify(topics=db().topics(student(), course_id))
 
+    @app.post("/api/courses/<int:course_id>/topics")
+    def add_topic(course_id):
+        title = body().get("title")
+        topic = db().create_topic(student(), course_id, title)
+        return jsonify(topic=topic), 201
+
     @app.get("/api/courses/<int:course_id>/leaderboard")
     def leaderboard(course_id):
         return jsonify(leaderboard=db().leaderboard(student(), course_id))

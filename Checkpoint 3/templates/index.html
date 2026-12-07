@@ -41,14 +41,46 @@
             <div><label for="course-select">Course</label><select id="course-select"></select></div>
             <div><p id="enrollment-status" class="muted"></p><button id="enrollment-button" type="button"></button></div>
           </div>
+          <div class="section-bar">
+            <h2>Topics</h2>
+            <button id="toggle-add-topic" class="generate-btn" type="button">+ Add topic</button>
+          </div>
+          <form id="add-topic-form" class="inline-card" hidden>
+            <label for="new-topic-title">New topic title</label>
+            <div class="inline-row">
+              <input id="new-topic-title" type="text" maxlength="150" required placeholder="e.g. Subqueries and CTEs">
+              <button class="primary" type="submit">Add topic</button>
+              <button id="cancel-add-topic" type="button">Cancel</button>
+            </div>
+          </form>
           <div id="topic-list" class="topic-list"></div>
         </section>
         <section id="sessions-view" class="view" hidden>
           <header><p class="eyebrow">Pick up where you left off</p><h1>Study sessions</h1></header>
-          <div class="tabs" role="group" aria-label="Session lists">
-            <button id="own-sessions" type="button" aria-pressed="true">Your sessions</button>
-            <button id="shared-sessions" type="button" aria-pressed="false">Shared by others</button>
+          <div class="sessions-bar">
+            <div class="tabs" role="group" aria-label="Session lists">
+              <button id="own-sessions" type="button" aria-pressed="true">Your sessions</button>
+              <button id="shared-sessions" type="button" aria-pressed="false">Shared by others</button>
+            </div>
+            <button id="toggle-new-session" class="primary" type="button">+ New session</button>
           </div>
+          <form id="new-session-form" class="inline-card" hidden>
+            <div class="inline-grid">
+              <div>
+                <label for="session-course-select">Course</label>
+                <select id="session-course-select"></select>
+              </div>
+              <div>
+                <label for="session-topic-select">Topic</label>
+                <select id="session-topic-select"></select>
+              </div>
+            </div>
+            <p id="new-session-empty" class="muted" hidden>Enroll in a course under Courses &amp; topics to start a session.</p>
+            <div class="inline-actions">
+              <button id="start-session-submit" class="primary" type="submit">Start session</button>
+              <button id="cancel-new-session" type="button">Cancel</button>
+            </div>
+          </form>
           <div id="session-list"></div>
         </section>
         <section id="study-view" class="study-view" hidden>

@@ -104,6 +104,8 @@ async function loadTopics() {
   const active = state.course.enrollment === "active";
   byId("enrollment-status").textContent = active ? "Actively enrolled" : state.course.enrollment;
   byId("enrollment-button").textContent = active ? "Withdraw from course" : "Enroll in course";
+  byId("toggle-add-topic").disabled = !active;
+  if (!active) byId("add-topic-form").hidden = true;
   const result = await api(`/courses/${courseId}/topics`);
   for (const topic of result.topics) {
     const row = node("div", undefined, "topic-row");
@@ -125,6 +127,7 @@ async function loadTopics() {
 /** Load and render either the student's own sessions or shared classmate sessions. */
 async function loadSessions(shared = false) {
   state.shared = shared;
+  byId("new-session-form").hidden = true;
   const result = await api("/sessions");
   const rows = shared ? result.shared : result.sessions;
   byId("own-sessions").setAttribute("aria-pressed", String(!shared));
@@ -491,7 +494,85 @@ byId("leaderboard-course").addEventListener("change", () => perform(loadLeaderbo
 byId("history-button").addEventListener("click", () => perform(() => loadSessions()));
 byId("own-sessions").addEventListener("click", () => perform(() => loadSessions()));
 byId("shared-sessions").addEventListener("click", () => perform(() => loadSessions(true)));
-byId("course-select").addEventListener("change", () => perform(loadTopics));
+/** Populate the inline new-session topic dropdown for the chosen course. */
+async function loadSessionTopics() {
+  const courseId = Number(byId("session-course-select").value);
+  const topicSelect = byId("session-topic-select");
+  const submit = byId("start-session-submit");
+  topicSelect.replaceChildren();
+  if (!courseId) {
+    topicSelect.disabled = true;
+    submit.disabled = true;
+    return;
+  }
+  const result = await api(`/courses/${courseId}/topics`);
+  topicSelect.replaceChildren(...result.topics.map((topic) => {
+    const option = node("option", topic.title);
+    option.value = topic.topic_id;
+    return option;
+  }));
+  const hasTopics = result.topics.length > 0;
+  topicSelect.disabled = !hasTopics;
+  submit.disabled = !hasTopics;
+}
+
+/** Open and populate the inline new-session picker using active enrollments. */
+async function openNewSessionForm() {
+  const form = byId("new-session-form");
+  if (!form.hidden) {
+    form.hidden = true;
+    return;
+  }
+  state.courses = (await api("/courses")).courses;
+  const activeCourses = state.courses.filter((course) => course.enrollment === "active");
+  const courseSelect = byId("session-course-select");
+  courseSelect.replaceChildren(...activeCourses.map((course) => {
+    const option = node("option", `${course.course_code} — ${course.title}`);
+    option.value = course.course_id;
+    return option;
+  }));
+  const hasCourses = activeCourses.length > 0;
+  courseSelect.disabled = !hasCourses;
+  byId("new-session-empty").hidden = hasCourses;
+  await loadSessionTopics();
+  form.hidden = false;
+}
+
+byId("course-select").addEventListener("change", () => perform(async () => {
+  byId("add-topic-form").hidden = true;
+  await loadTopics();
+}));
+byId("toggle-add-topic").addEventListener("click", () => {
+  const form = byId("add-topic-form");
+  form.hidden = !form.hidden;
+  if (!form.hidden) byId("new-topic-title").focus();
+});
+byId("cancel-add-topic").addEventListener("click", () => {
+  byId("add-topic-form").hidden = true;
+});
+byId("add-topic-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  perform(async () => {
+    await api(`/courses/${state.course.course_id}/topics`, "POST", { title: byId("new-topic-title").value });
+    byId("new-topic-title").value = "";
+    byId("add-topic-form").hidden = true;
+    await loadTopics();
+    notify("Topic added.");
+  });
+});
+byId("toggle-new-session").addEventListener("click", () => perform(openNewSessionForm));
+byId("cancel-new-session").addEventListener("click", () => {
+  byId("new-session-form").hidden = true;
+});
+byId("session-course-select").addEventListener("change", () => perform(loadSessionTopics));
+byId("new-session-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  perform(async () => {
+    const created = await api("/sessions", "POST", { topic_id: Number(byId("session-topic-select").value) });
+    byId("new-session-form").hidden = true;
+    await openSession(created.session_id);
+  });
+});
 byId("enrollment-button").addEventListener("click", () => perform(async () => {
   await api("/enrollment", "POST", { course_id: state.course.course_id, status: state.course.enrollment === "active" ? "withdrawn" : "active" });
   await loadCourses();

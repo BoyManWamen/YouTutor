@@ -133,6 +133,37 @@ class YouTutorDB:
             (course_id,),
         )
 
+    def create_topic(self, student_id, course_id, title):
+        """Add a custom topic to an actively enrolled course using the next sequence number."""
+        if not isinstance(title, str) or not title.strip() or len(title.strip()) > 150:
+            raise ValueError("Topic title must be between 1 and 150 characters.")
+        clean = re.sub(r"\s+", " ", title.strip())
+        with self._write():
+            self._student(student_id)
+            self._course(course_id)
+            self._enrollment(student_id, course_id)
+            exists = self.connection.execute(
+                "SELECT 1 FROM Topics WHERE course_id = ? AND LOWER(title) = LOWER(?)",
+                (course_id, clean),
+            ).fetchone()
+            if exists is not None:
+                raise ValueError("That topic already exists in this course.")
+            seq = self.connection.execute(
+                "SELECT COALESCE(MAX(sequence_no), 0) + 1 FROM Topics WHERE course_id = ?",
+                (course_id,),
+            ).fetchone()[0]
+            cursor = self.connection.execute(
+                "INSERT INTO Topics (course_id, title, sequence_no) VALUES (?, ?, ?)",
+                (course_id, clean, seq),
+            )
+            return {
+                "topic_id": cursor.lastrowid,
+                "course_id": course_id,
+                "title": clean,
+                "sequence_no": seq,
+                "questions": 0,
+            }
+
     def set_enrollment(self, student_id, course_id, status):
         """Enroll, reactivate, or withdraw a student without deleting study history."""
         if status not in ("active", "withdrawn"):

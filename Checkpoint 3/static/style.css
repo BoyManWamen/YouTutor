@@ -288,6 +288,67 @@ main {
   margin:1.8rem 0 1rem;
 }
 
+.sessions-bar {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  flex-wrap:wrap;
+  gap:1rem;
+  margin:1.8rem 0 1rem;
+}
+
+.sessions-bar .tabs {
+  margin:0;
+}
+
+.section-bar {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:1rem;
+  margin:1.5rem 0 .5rem;
+}
+
+.section-bar h2 {
+  margin:0;
+}
+
+.inline-card {
+  display:grid;
+  gap:.7rem;
+  padding:1rem;
+  margin:.75rem 0 1rem;
+  background:#f7fafc;
+  border:1px solid #d5e0e8;
+  border-radius:8px;
+}
+
+.inline-card label {
+  margin-bottom:.25rem;
+}
+
+.inline-row {
+  display:flex;
+  gap:.5rem;
+  flex-wrap:wrap;
+}
+
+.inline-row input[type=text] {
+  flex:1;
+  min-width:220px;
+}
+
+.inline-grid {
+  display:grid;
+  grid-template-columns:repeat(auto-fit,minmax(220px,1fr));
+  gap:.85rem;
+}
+
+.inline-actions {
+  display:flex;
+  gap:.5rem;
+}
+
 .tabs button[aria-pressed=true] {
   background:#e3edf3;
   border-color:#a7bdcd;
