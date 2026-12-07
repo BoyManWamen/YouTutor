@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>YouTutor</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+  <script src="{{ url_for('static', filename='app.js') }}" defer></script>
+</head>
+<body>
+  <div id="notice" class="notice" role="status" aria-live="polite" hidden></div>
+  <fieldset id="page-lock" class="page-lock">
+    <legend class="sr-only">YouTutor application</legend>
+    <section id="welcome" class="welcome">
+      <div class="brand">YouTutor</div>
+      <h1>A place to work through it.</h1>
+      <p>Choose a student, pick a topic, and continue studying.</p>
+      <form id="student-form">
+        <label for="student-select">Sample student</label>
+        <select id="student-select" required></select>
+        <button class="primary" type="submit">Continue</button>
+      </form>
+    </section>
+    <div id="shell" class="shell" hidden>
+      <aside class="sidebar">
+        <div class="brand">YouTutor</div>
+        <p id="student-name" class="student-name"></p>
+        <nav aria-label="Main navigation">
+          <button id="courses-nav" class="nav-button" type="button">Courses &amp; topics</button>
+          <button id="sessions-nav" class="nav-button" type="button">Study sessions</button>
+          <button id="progress-nav" class="nav-button" type="button">History &amp; progress</button>
+        </nav>
+        <button id="exit" class="exit-button" type="button">Exit</button>
+      </aside>
+      <main>
+        <p id="gemini-status" class="configuration" hidden>Set GEMINI_API_KEY on the server and restart the app to enable Gemini chat and practice feedback.</p>
+        <section id="courses-view" class="view">
+          <header><p class="eyebrow">Your next study session</p><h1>Courses &amp; topics</h1></header>
+          <div class="course-controls">
+            <div><label for="course-select">Course</label><select id="course-select"></select></div>
+            <div><p id="enrollment-status" class="muted"></p><button id="enrollment-button" type="button"></button></div>
+          </div>
+          <div id="topic-list" class="topic-list"></div>
+        </section>
+        <section id="sessions-view" class="view" hidden>
+          <header><p class="eyebrow">Pick up where you left off</p><h1>Study sessions</h1></header>
+          <div class="tabs" role="group" aria-label="Session lists">
+            <button id="own-sessions" type="button" aria-pressed="true">Your sessions</button>
+            <button id="shared-sessions" type="button" aria-pressed="false">Shared by others</button>
+          </div>
+          <div id="session-list"></div>
+        </section>
+        <section id="study-view" class="study-view" hidden>
+          <header class="study-header">
+            <div><p id="session-meta" class="eyebrow"></p><h1 id="session-title"></h1><p id="session-status" class="muted"></p></div>
+            <div class="session-actions">
+              <button id="complete" type="button">Complete session</button>
+              <button id="sharing" type="button"></button>
+              <button id="fork" class="primary" type="button">Fork this session</button>
+              <button id="delete" class="danger" type="button">Delete private session</button>
+            </div>
+          </header>
+          <div class="study-columns">
+            <div class="conversation">
+              <div id="messages" class="messages" aria-label="Conversation" aria-live="polite"></div>
+              <form id="chat-form" class="composer">
+                <label for="message">Ask about this topic</label>
+                <textarea id="message" rows="3" maxlength="4000" required placeholder="What would you like to understand?"></textarea>
+                <button id="send" class="primary" type="submit">Send</button>
+              </form>
+              <p id="read-only" class="muted" hidden></p>
+            </div>
+            <aside class="practice-panel">
+              <h2>Practice</h2>
+              <form id="practice-form">
+                <label for="question-select">Question</label>
+                <select id="question-select" required></select>
+                <p id="question-prompt"></p>
+                <label for="response">Your answer</label>
+                <textarea id="response" rows="4" maxlength="4000" required></textarea>
+                <button id="submit-answer" type="submit">Submit answer</button>
+              </form>
+              <p id="practice-unavailable" class="muted" hidden></p>
+              <p id="practice-feedback" class="feedback" role="status"></p>
+              <h2>Saved attempts</h2>
+              <div id="attempt-list"></div>
+            </aside>
+          </div>
+        </section>
+        <section id="progress-view" class="view" hidden>
+          <header><p class="eyebrow">See what needs another look</p><h1>History &amp; progress</h1></header>
+          <p class="muted">These totals include practice from completed sessions in your active courses.</p>
+          <div class="table-scroll"><table><thead><tr><th>Course</th><th>Topic</th><th>Attempts</th><th>Correct</th><th>Accuracy</th><th>Progress</th></tr></thead><tbody id="progress-rows"></tbody></table></div>
+          <button id="history-button" type="button">View saved conversations</button>
+        </section>
+      </main>
+    </div>
+    <dialog id="delete-dialog">
+      <h2>Delete this private session?</h2>
+      <p>Its conversation and practice attempts will also be deleted. Sessions with forks are kept.</p>
+      <div class="dialog-actions"><button id="cancel-delete" type="button">Cancel</button><button id="confirm-delete" class="danger" type="button">Delete session</button></div>
+    </dialog>
+  </fieldset>
+</body>
+</html>

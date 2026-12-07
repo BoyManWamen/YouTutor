@@ -1,0 +1,299 @@
+"use strict";
+
+const byId = (id) => document.getElementById(id);
+const state = { csrf: "", student: null, courses: [], course: null, session: null, questions: [], busy: false, shared: false, gemini: false };
+
+function node(tag, text, className = "") {
+  const item = document.createElement(tag);
+  if (text !== undefined) item.textContent = text;
+  if (className) item.className = className;
+  return item;
+}
+
+function notify(text, error = false) {
+  byId("notice").textContent = text;
+  byId("notice").classList.toggle("error", error);
+  byId("notice").hidden = !text;
+}
+
+async function api(path, method = "GET", data = undefined) {
+  const response = await fetch(`/api${path}`, {
+    method,
+    headers: { "Content-Type": "application/json", "X-CSRF-Token": state.csrf },
+    body: data === undefined ? undefined : JSON.stringify(data),
+  });
+  const result = await response.json();
+  if (!response.ok) throw new Error(result.error || "This action could not be completed.");
+  return result;
+}
+
+async function perform(action) {
+  if (state.busy) return;
+  state.busy = true;
+  byId("page-lock").disabled = true;
+  byId("page-lock").setAttribute("aria-busy", "true");
+  notify("");
+  try {
+    await action();
+  } catch (error) {
+    notify(error.message || "Could not reach the server. Please reload the page.", true);
+  } finally {
+    state.busy = false;
+    byId("page-lock").disabled = false;
+    byId("page-lock").setAttribute("aria-busy", "false");
+  }
+}
+
+function showView(name) {
+  for (const view of ["courses", "sessions", "study", "progress"]) {
+    byId(`${view}-view`).hidden = view !== name;
+  }
+  for (const view of ["courses", "sessions", "progress"]) {
+    byId(`${view}-nav`).classList.toggle("active", view === name || (view === "sessions" && name === "study"));
+  }
+}
+
+async function bootstrap() {
+  const result = await api("/bootstrap");
+  state.csrf = result.csrf;
+  state.student = result.student;
+  state.gemini = result.gemini_configured;
+  byId("student-select").replaceChildren(...result.students.map((student) => {
+    const option = node("option", student.name);
+    option.value = student.student_id;
+    return option;
+  }));
+  byId("welcome").hidden = Boolean(state.student);
+  byId("shell").hidden = !state.student;
+  if (state.student) {
+    byId("student-name").textContent = state.student.name;
+    byId("gemini-status").hidden = state.gemini;
+    await loadCourses();
+  }
+}
+
+async function loadCourses() {
+  state.courses = (await api("/courses")).courses;
+  byId("course-select").replaceChildren(...state.courses.map((course) => {
+    const option = node("option", `${course.course_code} — ${course.title}`);
+    option.value = course.course_id;
+    return option;
+  }));
+  if (state.course && state.courses.some((course) => course.course_id === state.course.course_id)) {
+    byId("course-select").value = state.course.course_id;
+  }
+  await loadTopics();
+  showView("courses");
+}
+
+async function loadTopics() {
+  const courseId = Number(byId("course-select").value);
+  state.course = state.courses.find((course) => course.course_id === courseId);
+  const list = byId("topic-list");
+  list.replaceChildren();
+  if (!state.course) return;
+  const active = state.course.enrollment === "active";
+  byId("enrollment-status").textContent = active ? "Actively enrolled" : state.course.enrollment;
+  byId("enrollment-button").textContent = active ? "Withdraw from course" : "Enroll in course";
+  const result = await api(`/courses/${courseId}/topics`);
+  for (const topic of result.topics) {
+    const row = node("div", undefined, "topic-row");
+    const description = node("div");
+    description.append(node("h2", topic.title), node("p", `${topic.questions} practice questions`, "muted"));
+    const start = node("button", "Start session");
+    start.type = "button";
+    start.disabled = !active;
+    start.addEventListener("click", () => perform(async () => {
+      const created = await api("/sessions", "POST", { topic_id: topic.topic_id });
+      await openSession(created.session_id);
+    }));
+    row.append(description, start);
+    list.append(row);
+  }
+  if (!result.topics.length) list.append(node("p", "This course has no topics yet.", "empty"));
+}
+
+async function loadSessions(shared = false) {
+  state.shared = shared;
+  const result = await api("/sessions");
+  const rows = shared ? result.shared : result.sessions;
+  byId("own-sessions").setAttribute("aria-pressed", String(!shared));
+  byId("shared-sessions").setAttribute("aria-pressed", String(shared));
+  byId("session-list").replaceChildren();
+  for (const row of rows) {
+    const container = node("div", undefined, "session-row");
+    const button = node("button");
+    button.type = "button";
+    button.append(node("strong", `${row.topic} · Session ${row.session_id}`));
+    const details = shared ? `Shared by ${row.shared_by} · ${row.forks} forks` : `${row.status} · ${row.share_status} · ${row.attempts} attempts`;
+    button.append(node("p", `${row.course_code} · ${details}`, "muted"));
+    button.addEventListener("click", () => perform(() => openSession(row.session_id)));
+    container.append(button);
+    byId("session-list").append(container);
+  }
+  if (!rows.length) byId("session-list").append(node("p", shared ? "No shared sessions are available in your active courses." : "Start a session from Courses & topics.", "empty"));
+  showView("sessions");
+}
+
+function messageVersion() {
+  const messages = state.session.messages;
+  return messages.length ? messages[messages.length - 1].message_no : 0;
+}
+
+async function openSession(sessionId) {
+  const history = await api(`/sessions/${sessionId}`);
+  state.session = history;
+  const session = history.session;
+  const owned = session.student_id === state.student.student_id;
+  const active = owned && session.status === "active" && Boolean(session.enrolled);
+  byId("session-meta").textContent = `${session.course_code} · Session ${session.session_id}`;
+  byId("session-title").textContent = session.topic;
+  byId("session-status").textContent = `${session.status} · ${session.share_status}${session.parent_session_id ? ` · Forked from session ${session.parent_session_id}` : ""}`;
+  byId("complete").hidden = !owned || session.status !== "active";
+  byId("sharing").hidden = !owned || session.status !== "completed";
+  byId("sharing").textContent = session.share_status === "shared" ? "Make private" : "Share session";
+  byId("delete").hidden = !owned || session.share_status !== "private";
+  byId("fork").hidden = owned || session.share_status !== "shared";
+  byId("chat-form").hidden = !active;
+  byId("read-only").hidden = active;
+  if (!owned) {
+    byId("read-only").textContent = "You are reading a shared session. Fork it to continue with your own tutor.";
+  } else if (session.status === "active") {
+    byId("read-only").textContent = "Enroll in this course to continue studying. Your saved history is available here.";
+  } else {
+    byId("read-only").textContent = "This session is complete. Start a new session to keep studying.";
+  }
+  byId("send").disabled = !state.gemini;
+  const messages = byId("messages");
+  messages.replaceChildren();
+  for (const message of history.messages) {
+    const item = node("article", undefined, `message ${message.role}`);
+    item.append(node("div", message.role === "student" ? "Student" : "Tutor", "author"), node("div", message.content, "content"));
+    messages.append(item);
+  }
+  if (!history.messages.length) messages.append(node("p", "Ask a question about this topic, or try a practice question.", "empty"));
+  byId("attempt-list").replaceChildren();
+  for (const attempt of history.attempts) {
+    const item = node("div", undefined, "attempt");
+    item.append(node("strong", `Attempt ${attempt.attempt_no} · ${attempt.is_correct ? "Correct" : "Review"}`, attempt.is_correct ? "correct" : "incorrect"), node("p", attempt.prompt), node("p", `Your answer: ${attempt.response}`), node("p", attempt.feedback || ""));
+    byId("attempt-list").append(item);
+  }
+  if (!history.attempts.length) byId("attempt-list").append(node("p", "No attempts in this session yet.", "muted"));
+  byId("practice-feedback").textContent = "";
+  byId("practice-form").hidden = !active;
+  byId("practice-unavailable").hidden = active;
+  byId("practice-unavailable").textContent = "Practice is available in your active sessions.";
+  if (active) {
+    state.questions = (await api(`/sessions/${sessionId}/questions`)).questions;
+    byId("question-select").replaceChildren(...state.questions.map((question) => {
+      const option = node("option", `Question ${question.question_id} · Level ${question.difficulty}`);
+      option.value = question.question_id;
+      return option;
+    }));
+    byId("submit-answer").disabled = !state.gemini || !state.questions.length;
+    showQuestion();
+  }
+  showView("study");
+  messages.scrollTop = messages.scrollHeight;
+}
+
+function showQuestion() {
+  const question = state.questions.find((item) => item.question_id === Number(byId("question-select").value));
+  byId("question-prompt").textContent = question ? question.prompt : "No practice questions are available for this topic.";
+}
+
+async function loadProgress() {
+  const result = await api("/progress");
+  byId("progress-rows").replaceChildren();
+  for (const row of result.progress) {
+    const tr = node("tr");
+    for (const value of [row.course_code, row.topic, row.attempts, row.correct_answers, row.accuracy_pct === null ? "—" : `${row.accuracy_pct}%`, row.progress]) {
+      tr.append(node("td", String(value)));
+    }
+    byId("progress-rows").append(tr);
+  }
+  if (!result.progress.length) {
+    const td = node("td", "Enroll in a course to see its topics here.");
+    td.colSpan = 6;
+    const tr = node("tr");
+    tr.append(td);
+    byId("progress-rows").append(tr);
+  }
+  showView("progress");
+}
+
+byId("student-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  perform(async () => {
+    await api("/student", "POST", { student_id: Number(byId("student-select").value) });
+    state.course = null;
+    await bootstrap();
+  });
+});
+byId("courses-nav").addEventListener("click", () => perform(loadCourses));
+byId("sessions-nav").addEventListener("click", () => perform(() => loadSessions()));
+byId("progress-nav").addEventListener("click", () => perform(loadProgress));
+byId("history-button").addEventListener("click", () => perform(() => loadSessions()));
+byId("own-sessions").addEventListener("click", () => perform(() => loadSessions()));
+byId("shared-sessions").addEventListener("click", () => perform(() => loadSessions(true)));
+byId("course-select").addEventListener("change", () => perform(loadTopics));
+byId("enrollment-button").addEventListener("click", () => perform(async () => {
+  await api("/enrollment", "POST", { course_id: state.course.course_id, status: state.course.enrollment === "active" ? "withdrawn" : "active" });
+  await loadCourses();
+}));
+byId("fork").addEventListener("click", () => perform(async () => {
+  const source = state.session.session;
+  const result = await api("/sessions", "POST", { topic_id: source.topic_id, parent_session_id: source.session_id });
+  await openSession(result.session_id);
+}));
+byId("complete").addEventListener("click", () => perform(async () => {
+  const id = state.session.session.session_id;
+  await api(`/sessions/${id}/complete`, "POST", {});
+  await openSession(id);
+}));
+byId("sharing").addEventListener("click", () => perform(async () => {
+  const current = state.session.session;
+  await api(`/sessions/${current.session_id}/sharing`, "POST", { shared: current.share_status !== "shared" });
+  await openSession(current.session_id);
+}));
+byId("question-select").addEventListener("change", showQuestion);
+byId("chat-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  perform(async () => {
+    notify("Gemini is thinking…");
+    const id = state.session.session.session_id;
+    await api(`/sessions/${id}/chat`, "POST", { message: byId("message").value, expected_message_no: messageVersion() });
+    byId("message").value = "";
+    await openSession(id);
+    notify("");
+  });
+});
+byId("practice-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  perform(async () => {
+    notify("Gemini is reviewing your answer…");
+    const id = state.session.session.session_id;
+    const result = await api(`/sessions/${id}/attempts`, "POST", {
+      question_id: Number(byId("question-select").value), response: byId("response").value,
+      expected_message_no: messageVersion(),
+    });
+    byId("response").value = "";
+    await openSession(id);
+    byId("practice-feedback").textContent = `${result.feedback}\nExpected answer: ${result.answer_key}`;
+    notify("");
+  });
+});
+byId("delete").addEventListener("click", () => byId("delete-dialog").showModal());
+byId("cancel-delete").addEventListener("click", () => byId("delete-dialog").close());
+byId("confirm-delete").addEventListener("click", () => perform(async () => {
+  byId("delete-dialog").close();
+  await api(`/sessions/${state.session.session.session_id}`, "DELETE");
+  state.session = null;
+  await loadSessions();
+}));
+byId("exit").addEventListener("click", () => perform(async () => {
+  await api("/exit", "POST", {});
+  state.session = null;
+  await bootstrap();
+}));
+perform(bootstrap);
