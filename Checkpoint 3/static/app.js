@@ -238,7 +238,7 @@ function showPracticeFeedback(result) {
   const box = byId("practice-feedback");
   box.replaceChildren();
   box.className = `feedback-card ${result.is_correct ? "is-correct" : "is-review"}`;
-  box.append(node("div", result.is_correct ? "✓ Correct" : "Review", "feedback-badge"));
+  box.append(node("div", result.is_correct ? "✓ Correct" : "Keep going", "feedback-badge"));
   const body = node("div", undefined, "formatted-block");
   renderFormattedText(body, result.feedback);
   box.append(body);
@@ -252,10 +252,13 @@ function showPracticeFeedback(result) {
   if (result.is_correct) {
     box.append(renderAnswer());
   } else {
-    const reveal = node("button", "Show answer", "show-answer-btn");
-    reveal.type = "button";
-    reveal.addEventListener("click", () => reveal.replaceWith(renderAnswer()));
-    box.append(reveal);
+    box.append(node("p", "Try revising your answer above, or ask the tutor in chat for help.", "muted"));
+    if (result.answer_key) {
+      const reveal = node("button", "Reveal answer", "show-answer-btn");
+      reveal.type = "button";
+      reveal.addEventListener("click", () => reveal.replaceWith(renderAnswer()));
+      box.append(reveal);
+    }
   }
   box.hidden = false;
 }

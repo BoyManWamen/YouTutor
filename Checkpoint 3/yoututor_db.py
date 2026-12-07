@@ -463,6 +463,14 @@ class YouTutorDB:
         text = re.sub(r"\s+", " ", text)
         return re.sub(r"\s*([(),+*/^=<>-])\s*", r"\1", text)
 
+    @staticmethod
+    def mask_answer(explanation, answer_key):
+        """Mask the answer key inside an explanation so clues guide without spoiling."""
+        key = (answer_key or "").strip()
+        if not key:
+            return explanation
+        return re.sub(rf"(?i)(?<!\w){re.escape(key)}(?!\w)", "____", explanation)
+
     def _check_message_version(self, session_id, expected_message_no):
         current = self.connection.execute(
             "SELECT COALESCE(MAX(message_no), 0) FROM AIMessages WHERE session_id = ?",
@@ -532,7 +540,11 @@ class YouTutorDB:
             if question is None:
                 raise ValueError("Choose a question from this session's topic.")
             correct = int(self._answer_key(response) == self._answer_key(question["answer_key"]))
-            feedback = ("Correct. " if correct else "Review this answer. ") + question["explanation"]
+            if correct:
+                feedback = "Correct. " + question["explanation"]
+            else:
+                clue = self.mask_answer(question["explanation"], question["answer_key"])
+                feedback = f"Not quite yet. {clue} Try revising your answer."
             if assessment is not None:
                 correct = int(assessment["is_correct"])
                 feedback = assessment["feedback"].strip()
@@ -540,6 +552,10 @@ class YouTutorDB:
                 "SELECT COALESCE(MAX(attempt_no), 0) + 1 FROM QuestionAttempts WHERE session_id = ?",
                 (session_id,),
             ).fetchone()[0]
+            question_attempts = self.connection.execute(
+                "SELECT COUNT(*) FROM QuestionAttempts WHERE session_id = ? AND question_id = ?",
+                (session_id, question_id),
+            ).fetchone()[0] + 1
             self.connection.execute(
                 """INSERT INTO QuestionAttempts
                    (session_id, attempt_no, question_id, response, is_correct, feedback)
@@ -551,21 +567,24 @@ class YouTutorDB:
                 (session_id,),
             ).fetchone()[0]
             clean_prompt, _ = self._split_prompt(question["prompt"])
+            assistant_summary = (
+                f"{feedback} (Answer: {question['answer_key']})" if correct else feedback
+            )
             self.connection.executemany(
                 """INSERT INTO AIMessages (session_id, message_no, role, content)
                    VALUES (?, ?, ?, ?)""",
                 [
                     (session_id, message_no, "assistant", clean_prompt),
                     (session_id, message_no + 1, "student", response),
-                    (session_id, message_no + 2, "assistant",
-                     f"{feedback} Answer: {question['answer_key']}"),
+                    (session_id, message_no + 2, "assistant", assistant_summary),
                 ],
             )
             return {
                 "attempt_no": attempt_no,
+                "question_attempts": question_attempts,
                 "is_correct": correct,
-                "answer_key": question["answer_key"],
-                "explanation": question["explanation"],
+                "answer_key": question["answer_key"] if (correct or question_attempts >= 2) else None,
+                "explanation": question["explanation"] if correct else None,
                 "feedback": feedback,
             }
 

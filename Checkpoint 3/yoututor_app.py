@@ -10,7 +10,6 @@ import argparse
 import hmac
 import os
 from pathlib import Path
-import re
 import secrets
 import sqlite3
 
@@ -39,17 +38,6 @@ def _load_dotenv(path=None):
             value = value[1:-1]
         if key and os.environ.get(key, "") in ("", "YOUR_GEMINI_API_KEY", "your-real-api-key"):
             os.environ[key] = value
-
-
-def _fallback_hint(question):
-    """Build a non-spoiler hint from the stored explanation when Gemini is unavailable."""
-    explanation = question["explanation"]
-    key = question["answer_key"].strip()
-    if key:
-        clue = re.sub(rf"(?i)(?<!\w){re.escape(key)}(?!\w)", "____", explanation)
-    else:
-        clue = explanation
-    return f"Hint: {clue}"
 
 
 def create_app(database=None, tutor=None):
@@ -287,7 +275,7 @@ def create_app(database=None, tutor=None):
             except GeminiError as error:
                 app.logger.warning("Gemini hint failed, falling back to local clue: %s", error)
         if not hint_text:
-            hint_text = _fallback_hint(question)
+            hint_text = f"Hint: {YouTutorDB.mask_answer(question['explanation'], question['answer_key'])}"
         return jsonify(hint=hint_text, source=source)
 
     @app.post("/api/sessions/<int:session_id>/complete")
