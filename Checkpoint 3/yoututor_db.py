@@ -185,22 +185,25 @@ class YouTutorDB:
                 (student_id, course_id, status),
             )
 
-    def sessions(self, student_id):
-        """Show a student's saved sessions, including sessions without attempts."""
+    def sessions(self, student_id, course_id=None):
+        """Show a student's saved sessions, optionally filtered by course."""
         self._student(student_id)
+        if course_id is not None:
+            self._course(course_id)
         return self._rows(
-            """SELECT s.session_id, c.course_code, t.title AS topic, s.status,
-                      s.share_status, s.parent_session_id, s.started_at,
-                      COUNT(a.attempt_no) AS attempts
+            """SELECT s.session_id, c.course_id, c.course_code, c.title AS course_title,
+                      t.title AS topic, s.status, s.share_status, s.parent_session_id,
+                      s.started_at, COUNT(a.attempt_no) AS attempts
                FROM LearningSessions AS s
                JOIN Topics AS t ON t.topic_id = s.topic_id
                JOIN Courses AS c ON c.course_id = t.course_id
                LEFT JOIN QuestionAttempts AS a ON a.session_id = s.session_id
                WHERE s.student_id = ?
-               GROUP BY s.session_id, c.course_code, t.title, s.status,
-                        s.share_status, s.parent_session_id, s.started_at
-               ORDER BY s.started_at DESC, s.session_id DESC""",
-            (student_id,),
+                 AND (? IS NULL OR c.course_id = ?)
+               GROUP BY s.session_id, c.course_id, c.course_code, c.title, t.title,
+                        s.status, s.share_status, s.parent_session_id, s.started_at
+               ORDER BY c.course_code, s.started_at DESC, s.session_id DESC""",
+            (student_id, course_id, course_id),
         )
 
     def shared_sessions(self, student_id, course_id=None):
@@ -209,8 +212,9 @@ class YouTutorDB:
         if course_id is not None:
             self._course(course_id)
         return self._rows(
-            """SELECT s.session_id, c.course_code, t.title AS topic,
-                      st.name AS shared_by, s.started_at, COUNT(f.session_id) AS forks
+            """SELECT s.session_id, c.course_id, c.course_code, c.title AS course_title,
+                      t.title AS topic, st.name AS shared_by, s.started_at,
+                      COUNT(f.session_id) AS forks
                FROM LearningSessions AS s
                JOIN Topics AS t ON t.topic_id = s.topic_id
                JOIN Courses AS c ON c.course_id = t.course_id
@@ -221,7 +225,8 @@ class YouTutorDB:
                LEFT JOIN LearningSessions AS f ON f.parent_session_id = s.session_id
                WHERE s.share_status = 'shared' AND s.student_id <> ?
                  AND (? IS NULL OR c.course_id = ?)
-               GROUP BY s.session_id, c.course_code, t.title, st.name, s.started_at
+               GROUP BY s.session_id, c.course_id, c.course_code, c.title, t.title,
+                        st.name, s.started_at
                ORDER BY c.course_code, t.title, s.started_at DESC, s.session_id DESC""",
             (student_id, student_id, course_id, course_id),
         )

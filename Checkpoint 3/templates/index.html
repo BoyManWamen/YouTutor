@@ -62,7 +62,13 @@
               <button id="own-sessions" type="button" aria-pressed="true">Your sessions</button>
               <button id="shared-sessions" type="button" aria-pressed="false">Shared by others</button>
             </div>
-            <button id="toggle-new-session" class="primary" type="button">+ New session</button>
+            <div class="sessions-actions">
+              <div id="session-filter-wrap" class="shared-filter">
+                <label for="session-course-filter" class="sr-only">Filter sessions by course</label>
+                <select id="session-course-filter"></select>
+              </div>
+              <button id="toggle-new-session" class="primary" type="button">+ New session</button>
+            </div>
           </div>
           <form id="new-session-form" class="inline-card" hidden>
             <div class="inline-grid">
@@ -166,7 +172,7 @@
         </section>
         <section id="progress-view" class="view" hidden>
           <header><p class="eyebrow">See what needs another look</p><h1>History &amp; progress</h1></header>
-          <p class="muted">These totals include practice from completed sessions in your active courses.</p>
+          <p class="muted">These totals include practice from completed sessions in your enrolled courses.</p>
           <div class="table-scroll"><table><thead><tr><th>Course</th><th>Topic</th><th>Attempts</th><th>Correct</th><th>Accuracy</th><th>Progress</th></tr></thead><tbody id="progress-rows"></tbody></table></div>
           <section id="leaderboard-section" class="leaderboard-section">
             <div class="leaderboard-header">

@@ -192,7 +192,17 @@ def create_app(database=None, tutor=None):
     @app.get("/api/sessions")
     def sessions():
         current = student()
-        return jsonify(sessions=db().sessions(current), shared=db().shared_sessions(current))
+        raw_course = request.args.get("course_id")
+        course_id = None
+        if raw_course not in (None, ""):
+            try:
+                course_id = int(raw_course)
+            except ValueError:
+                raise ValueError("Choose a valid course.") from None
+            if course_id < 1:
+                raise ValueError("Choose a valid course.")
+        return jsonify(sessions=db().sessions(current, course_id=course_id),
+                       shared=db().shared_sessions(current, course_id=course_id))
 
     @app.post("/api/sessions")
     def start_session():

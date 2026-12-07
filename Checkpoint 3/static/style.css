@@ -301,6 +301,31 @@ main {
   margin:0;
 }
 
+.sessions-actions {
+  display:flex;
+  align-items:center;
+  flex-wrap:wrap;
+  gap:.6rem;
+}
+
+.shared-filter select {
+  width:auto;
+  min-width:190px;
+  padding:.52rem 2.2rem .52rem .75rem;
+}
+
+.session-group-title {
+  margin:1.75rem 0 .25rem;
+  font-size:.95rem;
+  color:#235879;
+  text-transform:none;
+  letter-spacing:0;
+}
+
+.session-group-title:first-child {
+  margin-top:.5rem;
+}
+
 .section-bar {
   display:flex;
   align-items:center;

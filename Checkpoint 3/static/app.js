@@ -102,7 +102,7 @@ async function loadTopics() {
   list.replaceChildren();
   if (!state.course) return;
   const active = state.course.enrollment === "active";
-  byId("enrollment-status").textContent = active ? "Actively enrolled" : state.course.enrollment;
+  byId("enrollment-status").textContent = active ? "Enrolled" : state.course.enrollment;
   byId("enrollment-button").textContent = active ? "Withdraw from course" : "Enroll in course";
   byId("toggle-add-topic").disabled = !active;
   if (!active) byId("add-topic-form").hidden = true;
@@ -124,27 +124,63 @@ async function loadTopics() {
   if (!result.topics.length) list.append(node("p", "This course has no topics yet.", "empty"));
 }
 
-/** Load and render either the student's own sessions or shared classmate sessions. */
+/** Load and render either the student's own sessions or shared classmate sessions by course. */
 async function loadSessions(shared = false) {
   state.shared = shared;
   byId("new-session-form").hidden = true;
-  const result = await api("/sessions");
+  const filterSelect = byId("session-course-filter");
+
+  state.courses = (await api("/courses")).courses;
+  const availableCourses = state.courses.filter((course) => course.enrollment === "active");
+  const prev = filterSelect.value;
+  const allOption = node("option", "All enrolled courses");
+  allOption.value = "";
+  filterSelect.replaceChildren(
+    allOption,
+    ...availableCourses.map((course) => {
+      const option = node("option", `${course.course_code} — ${course.title}`);
+      option.value = course.course_id;
+      return option;
+    })
+  );
+  if (availableCourses.some((course) => String(course.course_id) === prev)) {
+    filterSelect.value = prev;
+  } else {
+    filterSelect.value = "";
+  }
+  const query = filterSelect.value ? `?course_id=${encodeURIComponent(filterSelect.value)}` : "";
+
+  const result = await api(`/sessions${query}`);
   const rows = shared ? result.shared : result.sessions;
   byId("own-sessions").setAttribute("aria-pressed", String(!shared));
   byId("shared-sessions").setAttribute("aria-pressed", String(shared));
-  byId("session-list").replaceChildren();
+  const list = byId("session-list");
+  list.replaceChildren();
+  let currentGroup = null;
   for (const row of rows) {
+    const groupLabel = `${row.course_code} — ${row.course_title}`;
+    if (groupLabel !== currentGroup) {
+      currentGroup = groupLabel;
+      list.append(node("h2", groupLabel, "session-group-title"));
+    }
     const container = node("div", undefined, "session-row");
     const button = node("button");
     button.type = "button";
     button.append(node("strong", `${row.topic} · Session ${row.session_id}`));
     const details = shared ? `Shared by ${row.shared_by} · ${row.forks} forks` : `${row.status} · ${row.share_status} · ${row.attempts} attempts`;
-    button.append(node("p", `${row.course_code} · ${details}`, "muted"));
+    button.append(node("p", details, "muted"));
     button.addEventListener("click", () => perform(() => openSession(row.session_id)));
     container.append(button);
-    byId("session-list").append(container);
+    list.append(container);
   }
-  if (!rows.length) byId("session-list").append(node("p", shared ? "No shared sessions are available in your active courses." : "Start a session from Courses & topics.", "empty"));
+  if (!rows.length) {
+    const emptyMsg = filterSelect.value
+      ? "No sessions found for this course."
+      : shared
+        ? "No shared sessions are available in your enrolled courses."
+        : "Start a session from Courses & topics or click + New session.";
+    list.append(node("p", emptyMsg, "empty"));
+  }
   showView("sessions");
 }
 
@@ -494,6 +530,7 @@ byId("leaderboard-course").addEventListener("change", () => perform(loadLeaderbo
 byId("history-button").addEventListener("click", () => perform(() => loadSessions()));
 byId("own-sessions").addEventListener("click", () => perform(() => loadSessions()));
 byId("shared-sessions").addEventListener("click", () => perform(() => loadSessions(true)));
+byId("session-course-filter").addEventListener("change", () => perform(() => loadSessions(state.shared)));
 /** Populate the inline new-session topic dropdown for the chosen course. */
 async function loadSessionTopics() {
   const courseId = Number(byId("session-course-select").value);
