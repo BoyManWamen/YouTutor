@@ -194,12 +194,82 @@ class YouTutorDB:
             (student_id, student_id, course_id, course_id),
         )
 
+    _TOPIC_STARTERS = {
+        "Joins": (
+            "Welcome to **Joins** ({course_code}). We can compare `INNER JOIN`, `LEFT JOIN`, "
+            "and `NULL` filtering for unmatched rows.\n\n"
+            "Try asking: *\"When does a `LEFT JOIN` produce `NULL` columns?\"*"
+        ),
+        "Grouping and Aggregation": (
+            "Welcome to **Grouping and Aggregation** ({course_code}). We can cover `GROUP BY`, "
+            "`HAVING` vs `WHERE`, and how `COUNT(*)` differs from `COUNT(col)` with `NULL` values.\n\n"
+            "Try asking: *\"Why use `HAVING` instead of `WHERE` for group counts?\"*"
+        ),
+        "Transactions": (
+            "Welcome to **Transactions** ({course_code}). We can walk through atomicity, "
+            "`COMMIT`, `ROLLBACK`, and partial rollbacks with `SAVEPOINT`.\n\n"
+            "Try asking: *\"How is `ROLLBACK TO` different from `ROLLBACK`?\"*"
+        ),
+        "Recursion": (
+            "Welcome to **Recursion** ({course_code}). We can trace base cases, recursive steps, "
+            "and call-stack depth using examples like factorial ($n! = n \\cdot (n - 1)!$).\n\n"
+            "Try asking: *\"Why does $0! = 1$ serve as the base case?\"*"
+        ),
+        "Graph Traversal": (
+            "Welcome to **Graph Traversal** ({course_code}). We can compare BFS and DFS, "
+            "queue vs stack order, and $O(V + E)$ runtime.\n\n"
+            "Try asking: *\"Why does BFS find shortest unweighted paths?\"*"
+        ),
+        "Limits": (
+            "Welcome to **Limits** ({course_code}). We can practice evaluating expressions like "
+            "$\\lim_{x \\to 2} \\frac{x^2 - 4}{x - 2}$, simplifying indeterminate forms, and checking one-sided limits.\n\n"
+            "Try asking: *\"When does a two-sided limit exist?\"*"
+        ),
+        "Derivatives": (
+            "Welcome to **Derivatives** ({course_code}). We can work through the power rule "
+            "$\\frac{d}{dx}(x^n) = n x^{n-1}$, the chain rule, and rate-of-change intuition.\n\n"
+            "Try asking: *\"How do I apply the chain rule to $(2x + 1)^4$?\"*"
+        ),
+        "Requirements": (
+            "Welcome to **Requirements** ({course_code}). We can distinguish functional requirements "
+            "(system behavior) from nonfunctional requirements (performance, security, reliability).\n\n"
+            "Try asking: *\"How do I write a testable functional requirement?\"*"
+        ),
+        "Software Testing": (
+            "Welcome to **Software Testing** ({course_code}). We can cover unit tests, "
+            "integration tests, edge cases, and regression checks.\n\n"
+            "Try asking: *\"How do unit tests differ from integration tests?\"*"
+        ),
+    }
+
+    @classmethod
+    def _welcome_message(cls, topic):
+        """Build a topic-tailored starter prompt for a new study session."""
+        lead = cls._TOPIC_STARTERS.get(topic["topic"])
+        if lead is None:
+            lead = (
+                f"Welcome to **{topic['topic']}** ({topic['course_code']} — {topic['course_title']}). "
+                "Ask a question below to start exploring this topic."
+            )
+        else:
+            lead = lead.replace("{course_code}", topic["course_code"])
+        count = topic["questions"]
+        if count:
+            noun = "question" if count == 1 else "questions"
+            return f"{lead} Or try one of the {count} practice {noun} in the Practice panel."
+        return lead
+
     def start_session(self, student_id, topic_id, parent_session_id=None):
-        """Start a private session and copy a shared source's conversation when forking."""
+        """Start a private session with a topic starter message, or copy messages when forking."""
         with self._write():
             self._student(student_id)
             topic = self.connection.execute(
-                "SELECT course_id FROM Topics WHERE topic_id = ?", (topic_id,)
+                """SELECT t.course_id, t.title AS topic, c.course_code, c.title AS course_title,
+                          (SELECT COUNT(*) FROM PracticeQuestions AS q WHERE q.topic_id = t.topic_id) AS questions
+                   FROM Topics AS t
+                   JOIN Courses AS c ON c.course_id = t.course_id
+                   WHERE t.topic_id = ?""",
+                (topic_id,),
             ).fetchone()
             if topic is None:
                 raise ValueError("That topic does not exist.")
@@ -216,6 +286,16 @@ class YouTutorDB:
                        SELECT ?, message_no, role, content FROM AIMessages
                        WHERE session_id = ? ORDER BY message_no""",
                     (session_id, parent_session_id),
+                )
+            has_messages = self.connection.execute(
+                "SELECT 1 FROM AIMessages WHERE session_id = ? LIMIT 1",
+                (session_id,),
+            ).fetchone()
+            if not has_messages:
+                self.connection.execute(
+                    """INSERT INTO AIMessages (session_id, message_no, role, content)
+                       VALUES (?, 1, 'assistant', ?)""",
+                    (session_id, self._welcome_message(topic)),
                 )
             return session_id
 
