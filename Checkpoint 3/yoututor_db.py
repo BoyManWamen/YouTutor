@@ -16,6 +16,7 @@ class YouTutorDB:
     """Read study history and save each user action in an atomic transaction."""
 
     def __init__(self, path=None):
+        """Open the SQLite database with foreign keys enabled and verify schema objects."""
         database = Path(path) if path is not None else Path(__file__).with_name(
             "Checkpoint3-dbase.sqlite3"
         )
@@ -45,6 +46,7 @@ class YouTutorDB:
 
     @contextmanager
     def _write(self):
+        """Wrap write operations in an immediate atomic transaction with rollback on error."""
         self.connection.execute("BEGIN IMMEDIATE")
         try:
             yield
@@ -54,9 +56,11 @@ class YouTutorDB:
             raise
 
     def _rows(self, sql, values=()):
+        """Execute a parameterized SELECT query and return rows as dictionaries."""
         return [dict(row) for row in self.connection.execute(sql, values)]
 
     def _student(self, student_id):
+        """Verify that `student_id` refers to an active student account."""
         row = self.connection.execute(
             "SELECT student_id, name FROM Students WHERE student_id = ? AND active = 1",
             (student_id,),
@@ -66,6 +70,7 @@ class YouTutorDB:
         return row
 
     def _course(self, course_id):
+        """Verify that `course_id` exists in Courses."""
         row = self.connection.execute(
             "SELECT course_id FROM Courses WHERE course_id = ?", (course_id,)
         ).fetchone()
@@ -73,6 +78,7 @@ class YouTutorDB:
             raise ValueError("That course does not exist.")
 
     def _enrollment(self, student_id, course_id):
+        """Verify that the student holds an active enrollment in `course_id`."""
         row = self.connection.execute(
             """SELECT 1 FROM CourseEnrollments
                WHERE student_id = ? AND course_id = ? AND status = 'active'""",
@@ -82,6 +88,7 @@ class YouTutorDB:
             raise ValueError("An active enrollment in this course is required.")
 
     def _session(self, student_id, session_id, active=False):
+        """Verify session ownership and, if `active` is True, that the session is still active."""
         self._student(student_id)
         row = self.connection.execute(
             """SELECT s.*, t.course_id, t.title AS topic, c.course_code
@@ -504,6 +511,7 @@ class YouTutorDB:
 
     @staticmethod
     def _answer_key(text):
+        """Normalize an answer string for whitespace- and case-insensitive fallback comparison."""
         text = unicodedata.normalize("NFKC", text).casefold().strip()
         text = re.sub(r"\s+", " ", text)
         return re.sub(r"\s*([(),+*/^=<>-])\s*", r"\1", text)
@@ -517,6 +525,7 @@ class YouTutorDB:
         return re.sub(rf"(?i)(?<!\w){re.escape(key)}(?!\w)", "____", explanation)
 
     def _check_message_version(self, session_id, expected_message_no):
+        """Ensure no concurrent messages were added since the client last loaded the session."""
         current = self.connection.execute(
             "SELECT COALESCE(MAX(message_no), 0) FROM AIMessages WHERE session_id = ?",
             (session_id,),

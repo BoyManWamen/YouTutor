@@ -16,14 +16,17 @@ class GeminiTutor:
     """Keep the API key on the server and validate tutoring responses."""
 
     def __init__(self):
+        """Load the Gemini API key and default model from environment variables."""
         self.key = os.environ.get("GEMINI_API_KEY", "").strip()
         self.model = os.environ.get("GEMINI_MODEL", "").strip() or "gemini-3.5-flash-lite"
 
     @property
     def configured(self):
+        """Return True when a non-placeholder GEMINI_API_KEY is present."""
         return bool(self.key) and self.key not in ("YOUR_GEMINI_API_KEY", "your-real-api-key")
 
     def _generate(self, contents, instruction, schema=None):
+        """Send a generateContent REST request to Gemini and validate the returned text."""
         if not self.configured:
             raise GeminiError("Set GEMINI_API_KEY on the server, then restart the app to use tutoring.")
         config = {"maxOutputTokens": 4096}

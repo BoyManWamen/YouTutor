@@ -7,6 +7,7 @@
 const byId = (id) => document.getElementById(id);
 const state = { csrf: "", student: null, courses: [], course: null, session: null, questions: [], questionId: null, busy: false, sessionTab: "own", gemini: false };
 
+/** Create a DOM element with optional text content and CSS class. */
 function node(tag, text, className = "") {
   const item = document.createElement(tag);
   if (text !== undefined) item.textContent = text;
@@ -14,6 +15,7 @@ function node(tag, text, className = "") {
   return item;
 }
 
+/** Show or clear a status/error banner in `#notice`. */
 function notify(text, error = false) {
   byId("notice").textContent = text;
   byId("notice").classList.toggle("error", error);
@@ -50,6 +52,7 @@ async function perform(action) {
   }
 }
 
+/** Switch between top-level views (`courses`, `sessions`, `study`, `progress`). */
 function showView(name) {
   for (const view of ["courses", "sessions", "study", "progress"]) {
     byId(`${view}-view`).hidden = view !== name;

@@ -56,11 +56,13 @@ def create_app(database=None, tutor=None):
     app.extensions["tutor"] = tutor if tutor is not None else GeminiTutor()
 
     def db():
+        """Return the per-request YouTutorDB connection."""
         if "database" not in g:
             g.database = YouTutorDB(app.config["DATABASE"])
         return g.database
 
     def student():
+        """Return the currently selected active student ID or raise PermissionError."""
         student_id = session.get("student_id")
         if student_id is None:
             raise PermissionError("Choose a student to continue.")
@@ -68,12 +70,14 @@ def create_app(database=None, tutor=None):
         return student_id
 
     def body():
+        """Parse and validate that the request body is a JSON object."""
         data = request.get_json()
         if not isinstance(data, dict):
             raise ValueError("Send a JSON object for this action.")
         return data
 
     def integer(data, key, minimum=1, optional=False):
+        """Extract and validate an integer field from a JSON payload."""
         value = data.get(key)
         if optional and value is None:
             return None
@@ -82,6 +86,7 @@ def create_app(database=None, tutor=None):
         return value
 
     def answer(data, key):
+        """Validate a non-empty text response up to 4,000 characters."""
         value = data.get(key)
         if not isinstance(value, str) or not value.strip() or len(value) > 4000:
             raise ValueError("Enter between 1 and 4,000 characters.")
@@ -89,6 +94,7 @@ def create_app(database=None, tutor=None):
 
     @app.before_request
     def check_request():
+        """Enforce same-session CSRF token validation on mutating API requests."""
         if request.path.startswith("/api/") and request.method not in ("GET", "HEAD", "OPTIONS"):
             expected = session.get("csrf", "")
             supplied = request.headers.get("X-CSRF-Token", "")
@@ -97,12 +103,14 @@ def create_app(database=None, tutor=None):
 
     @app.teardown_appcontext
     def close_database(error):
+        """Close the SQLite connection at the end of the Flask request."""
         connection = g.pop("database", None)
         if connection is not None:
             connection.close()
 
     @app.after_request
     def response_headers(response):
+        """Attach cache-control, MIME-sniffing, and strict CSP headers."""
         response.headers["Cache-Control"] = "no-store"
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Content-Security-Policy"] = (
@@ -113,39 +121,48 @@ def create_app(database=None, tutor=None):
 
     @app.errorhandler(SessionChangedError)
     def changed(error):
+        """Return HTTP 409 when a conversation changed before saving."""
         return jsonify(error=str(error)), 409
 
     @app.errorhandler(ValueError)
     def invalid(error):
+        """Return HTTP 400 for validation or domain rule errors."""
         return jsonify(error=str(error)), 400
 
     @app.errorhandler(PermissionError)
     def forbidden(error):
+        """Return HTTP 403 when no student is selected."""
         return jsonify(error=str(error)), 403
 
     @app.errorhandler(GeminiError)
     def unavailable(error):
+        """Return HTTP 503 when Gemini cannot fulfill a request."""
         return jsonify(error=str(error)), 503
 
     @app.errorhandler(sqlite3.Error)
     def database_error(error):
+        """Log unexpected SQLite errors and return a generic HTTP 503."""
         app.logger.error("Database action failed: %s", error)
         return jsonify(error="The database action could not be completed. Please try again."), 503
 
     @app.errorhandler(sqlite3.IntegrityError)
     def constraint_error(error):
+        """Return HTTP 400 when a SQLite integrity constraint is violated."""
         return jsonify(error=str(error)), 400
 
     @app.errorhandler(HTTPException)
     def http_error(error):
+        """Return JSON error payloads for standard HTTP exceptions."""
         return jsonify(error=error.description), error.code
 
     @app.get("/")
     def index():
+        """Serve the single-page YouTutor web interface."""
         return render_template("index.html")
 
     @app.get("/api/bootstrap")
     def bootstrap():
+        """Return sample students, active session state, CSRF token, and Gemini status."""
         token = session.setdefault("csrf", secrets.token_urlsafe(24))
         users = db().students()
         current = next((row for row in users if row["student_id"] == session.get("student_id")), None)
@@ -155,6 +172,7 @@ def create_app(database=None, tutor=None):
 
     @app.post("/api/student")
     def select_student():
+        """Select an active sample student for the current browser session."""
         student_id = integer(body(), "student_id")
         db()._student(student_id)
         session["student_id"] = student_id
@@ -162,35 +180,42 @@ def create_app(database=None, tutor=None):
 
     @app.post("/api/exit")
     def exit_student():
+        """Clear the active student from the browser session."""
         session.pop("student_id", None)
         return jsonify(ok=True)
 
     @app.get("/api/courses")
     def courses():
+        """List all courses with the current student's enrollment status."""
         return jsonify(courses=db().courses(student()))
 
     @app.get("/api/courses/<int:course_id>/topics")
     def topics(course_id):
+        """List topics, question counts, and viewed flags for a course."""
         return jsonify(topics=db().topics(student(), course_id))
 
     @app.post("/api/courses/<int:course_id>/topics")
     def add_topic(course_id):
+        """Create a custom topic in an actively enrolled course."""
         title = body().get("title")
         topic = db().create_topic(student(), course_id, title)
         return jsonify(topic=topic), 201
 
     @app.get("/api/courses/<int:course_id>/leaderboard")
     def leaderboard(course_id):
+        """Return ranked accuracy standings for an actively enrolled course."""
         return jsonify(leaderboard=db().leaderboard(student(), course_id))
 
     @app.post("/api/enrollment")
     def enrollment():
+        """Enroll or withdraw the current student in a course."""
         data = body()
         db().set_enrollment(student(), integer(data, "course_id"), data.get("status"))
         return jsonify(ok=True)
 
     @app.get("/api/sessions")
     def sessions():
+        """List owned and shared sessions, optionally filtered by course_id."""
         current = student()
         raw_course = request.args.get("course_id")
         course_id = None
@@ -206,6 +231,7 @@ def create_app(database=None, tutor=None):
 
     @app.post("/api/sessions")
     def start_session():
+        """Start a new private study session or fork a shared classmate session."""
         data = body()
         session_id = db().start_session(student(), integer(data, "topic_id"),
                                         integer(data, "parent_session_id", optional=True))
@@ -213,10 +239,12 @@ def create_app(database=None, tutor=None):
 
     @app.get("/api/sessions/<int:session_id>")
     def conversation(session_id):
+        """Return session metadata, messages, and practice attempts."""
         return jsonify(db().conversation(student(), session_id))
 
     @app.post("/api/sessions/<int:session_id>/chat")
     def chat(session_id):
+        """Generate a Gemini tutor reply and save the exchange atomically."""
         data = body()
         current = student()
         prompt = answer(data, "message")
@@ -229,10 +257,12 @@ def create_app(database=None, tutor=None):
 
     @app.get("/api/sessions/<int:session_id>/questions")
     def questions(session_id):
+        """List practice questions and attempt status for an active session."""
         return jsonify(questions=db().questions(student(), session_id))
 
     @app.post("/api/sessions/<int:session_id>/questions/generate")
     def generate_question(session_id):
+        """Generate and store a tailored practice question via Gemini."""
         data = request.get_json(silent=True)
         if data is None:
             data = {}
@@ -260,6 +290,7 @@ def create_app(database=None, tutor=None):
 
     @app.post("/api/sessions/<int:session_id>/attempts")
     def practice(session_id):
+        """Grade a practice submission with Gemini or answer-key fallback and save it."""
         data = body()
         current = student()
         question_id = integer(data, "question_id")
@@ -281,6 +312,7 @@ def create_app(database=None, tutor=None):
 
     @app.post("/api/sessions/<int:session_id>/hint")
     def hint(session_id):
+        """Return a non-spoiler hint via Gemini or masked explanation fallback."""
         data = body()
         current = student()
         question_id = integer(data, "question_id")
@@ -300,22 +332,26 @@ def create_app(database=None, tutor=None):
 
     @app.post("/api/sessions/<int:session_id>/complete")
     def complete(session_id):
+        """Mark an owned active session as completed."""
         db().complete_session(student(), session_id)
         return jsonify(ok=True)
 
     @app.post("/api/sessions/<int:session_id>/sharing")
     def sharing(session_id):
+        """Toggle shared/private visibility for a completed session."""
         shared = body().get("shared")
         db().set_sharing(student(), session_id, shared)
         return jsonify(ok=True)
 
     @app.delete("/api/sessions/<int:session_id>")
     def delete_session(session_id):
+        """Delete an owned private session that has no forks."""
         db().delete_session(student(), session_id)
         return jsonify(ok=True)
 
     @app.get("/api/progress")
     def progress():
+        """Summarize completed practice progress across enrolled courses."""
         return jsonify(progress=db().progress(student()))
 
     return app
