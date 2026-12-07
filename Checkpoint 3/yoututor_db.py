@@ -1,0 +1,399 @@
+"""SQLite operations for YouTutor. Open an existing Checkpoint3-dbase.sqlite3 file."""
+
+from contextlib import contextmanager
+from pathlib import Path
+import re
+import sqlite3
+import unicodedata
+
+
+class YouTutorDB:
+    """Read study history and save each user action in an atomic transaction."""
+
+    def __init__(self, path=None):
+        database = Path(path) if path is not None else Path(__file__).with_name(
+            "Checkpoint3-dbase.sqlite3"
+        )
+        database = database.expanduser().resolve()
+        if not database.is_file():
+            raise ValueError(f"Database file not found: {database}")
+        self.connection = sqlite3.connect(
+            database.as_uri() + "?mode=rw", uri=True, isolation_level=None, timeout=5
+        )
+        self.connection.row_factory = sqlite3.Row
+        self.connection.execute("PRAGMA foreign_keys = ON")
+        required = {
+            "Students", "Courses", "Topics", "CourseEnrollments", "TopicViews",
+            "LearningSessions", "AIMessages", "PracticeQuestions", "QuestionAttempts",
+            "CompletedTopicProgress", "track_new_session",
+        }
+        found = {row[0] for row in self.connection.execute(
+            "SELECT name FROM sqlite_master WHERE type IN ('table', 'view', 'trigger')"
+        )}
+        if not required.issubset(found):
+            self.close()
+            raise ValueError("The selected file is missing YouTutor tables, view, or trigger.")
+
+    def close(self):
+        """Close the database connection."""
+        self.connection.close()
+
+    @contextmanager
+    def _write(self):
+        self.connection.execute("BEGIN IMMEDIATE")
+        try:
+            yield
+            self.connection.commit()
+        except BaseException:
+            self.connection.rollback()
+            raise
+
+    def _rows(self, sql, values=()):
+        return [dict(row) for row in self.connection.execute(sql, values)]
+
+    def _student(self, student_id):
+        row = self.connection.execute(
+            "SELECT student_id, name FROM Students WHERE student_id = ? AND active = 1",
+            (student_id,),
+        ).fetchone()
+        if row is None:
+            raise ValueError("Choose an active student account.")
+        return row
+
+    def _course(self, course_id):
+        row = self.connection.execute(
+            "SELECT course_id FROM Courses WHERE course_id = ?", (course_id,)
+        ).fetchone()
+        if row is None:
+            raise ValueError("That course does not exist.")
+
+    def _enrollment(self, student_id, course_id):
+        row = self.connection.execute(
+            """SELECT 1 FROM CourseEnrollments
+               WHERE student_id = ? AND course_id = ? AND status = 'active'""",
+            (student_id, course_id),
+        ).fetchone()
+        if row is None:
+            raise ValueError("An active enrollment in this course is required.")
+
+    def _session(self, student_id, session_id, active=False):
+        self._student(student_id)
+        row = self.connection.execute(
+            """SELECT s.*, t.course_id, t.title AS topic, c.course_code
+               FROM LearningSessions AS s
+               JOIN Topics AS t ON t.topic_id = s.topic_id
+               JOIN Courses AS c ON c.course_id = t.course_id
+               WHERE s.session_id = ? AND s.student_id = ?""",
+            (session_id, student_id),
+        ).fetchone()
+        if row is None:
+            raise ValueError("Choose one of your own sessions.")
+        if active and row["status"] != "active":
+            raise ValueError("This session is completed. Start a new session to practice.")
+        return row
+
+    def students(self):
+        """List the active demo accounts available in the student picker."""
+        return self._rows(
+            "SELECT student_id, name, email FROM Students WHERE active = 1 ORDER BY student_id"
+        )
+
+    def courses(self, student_id):
+        """Show every course with this student's enrollment and topic count."""
+        self._student(student_id)
+        return self._rows(
+            """SELECT c.course_id, c.course_code, c.title,
+                      COALESCE(e.status, 'not enrolled') AS enrollment,
+                      COUNT(t.topic_id) AS topics
+               FROM Courses AS c
+               LEFT JOIN CourseEnrollments AS e
+                   ON e.course_id = c.course_id AND e.student_id = ?
+               LEFT JOIN Topics AS t ON t.course_id = c.course_id
+               GROUP BY c.course_id, c.course_code, c.title, e.status
+               ORDER BY c.course_code""",
+            (student_id,),
+        )
+
+    def topics(self, student_id, course_id):
+        """List a course's topics and question counts before enrollment or study."""
+        self._student(student_id)
+        self._course(course_id)
+        return self._rows(
+            """SELECT t.topic_id, t.title, t.sequence_no, COUNT(q.question_id) AS questions
+               FROM Topics AS t
+               LEFT JOIN PracticeQuestions AS q ON q.topic_id = t.topic_id
+               WHERE t.course_id = ?
+               GROUP BY t.topic_id, t.title, t.sequence_no
+               ORDER BY t.sequence_no""",
+            (course_id,),
+        )
+
+    def set_enrollment(self, student_id, course_id, status):
+        """Enroll, reactivate, or withdraw a student without deleting study history."""
+        if status not in ("active", "withdrawn"):
+            raise ValueError("Enrollment status must be active or withdrawn.")
+        with self._write():
+            self._student(student_id)
+            self._course(course_id)
+            exists = self.connection.execute(
+                "SELECT status FROM CourseEnrollments WHERE student_id = ? AND course_id = ?",
+                (student_id, course_id),
+            ).fetchone()
+            if status == "withdrawn" and exists is None:
+                raise ValueError("You are not enrolled in that course.")
+            self.connection.execute(
+                """INSERT INTO CourseEnrollments (student_id, course_id, status)
+                   VALUES (?, ?, ?)
+                   ON CONFLICT(student_id, course_id)
+                   DO UPDATE SET status = excluded.status""",
+                (student_id, course_id, status),
+            )
+
+    def sessions(self, student_id):
+        """Show a student's saved sessions, including sessions without attempts."""
+        self._student(student_id)
+        return self._rows(
+            """SELECT s.session_id, c.course_code, t.title AS topic, s.status,
+                      s.share_status, s.parent_session_id, s.started_at,
+                      COUNT(a.attempt_no) AS attempts
+               FROM LearningSessions AS s
+               JOIN Topics AS t ON t.topic_id = s.topic_id
+               JOIN Courses AS c ON c.course_id = t.course_id
+               LEFT JOIN QuestionAttempts AS a ON a.session_id = s.session_id
+               WHERE s.student_id = ?
+               GROUP BY s.session_id, c.course_code, t.title, s.status,
+                        s.share_status, s.parent_session_id, s.started_at
+               ORDER BY s.started_at DESC, s.session_id DESC""",
+            (student_id,),
+        )
+
+    def shared_sessions(self, student_id, course_id=None):
+        """List other students' shared sessions in the student's active courses."""
+        self._student(student_id)
+        if course_id is not None:
+            self._course(course_id)
+        return self._rows(
+            """SELECT s.session_id, c.course_code, t.title AS topic,
+                      st.name AS shared_by, s.started_at, COUNT(f.session_id) AS forks
+               FROM LearningSessions AS s
+               JOIN Topics AS t ON t.topic_id = s.topic_id
+               JOIN Courses AS c ON c.course_id = t.course_id
+               JOIN Students AS st ON st.student_id = s.student_id
+               JOIN CourseEnrollments AS e
+                   ON e.course_id = c.course_id AND e.student_id = ?
+                      AND e.status = 'active'
+               LEFT JOIN LearningSessions AS f ON f.parent_session_id = s.session_id
+               WHERE s.share_status = 'shared' AND s.student_id <> ?
+                 AND (? IS NULL OR c.course_id = ?)
+               GROUP BY s.session_id, c.course_code, t.title, st.name, s.started_at
+               ORDER BY c.course_code, t.title, s.started_at DESC, s.session_id DESC""",
+            (student_id, student_id, course_id, course_id),
+        )
+
+    def start_session(self, student_id, topic_id, parent_session_id=None):
+        """Start a private session; the trigger validates enrollment and fork source."""
+        with self._write():
+            self._student(student_id)
+            topic = self.connection.execute(
+                "SELECT course_id FROM Topics WHERE topic_id = ?", (topic_id,)
+            ).fetchone()
+            if topic is None:
+                raise ValueError("That topic does not exist.")
+            self._enrollment(student_id, topic["course_id"])
+            cursor = self.connection.execute(
+                """INSERT INTO LearningSessions (student_id, topic_id, parent_session_id)
+                   VALUES (?, ?, ?)""",
+                (student_id, topic_id, parent_session_id),
+            )
+            return cursor.lastrowid
+
+    def conversation(self, student_id, session_id):
+        """Read an owned session or a shared session in an actively enrolled course."""
+        self._student(student_id)
+        row = self.connection.execute(
+            """SELECT s.*, t.title AS topic, c.course_code, st.name AS student_name
+               FROM LearningSessions AS s
+               JOIN Topics AS t ON t.topic_id = s.topic_id
+               JOIN Courses AS c ON c.course_id = t.course_id
+               JOIN Students AS st ON st.student_id = s.student_id
+               WHERE s.session_id = ? AND
+                   (s.student_id = ? OR
+                    (s.share_status = 'shared' AND EXISTS (
+                        SELECT 1 FROM CourseEnrollments AS e
+                        WHERE e.student_id = ? AND e.course_id = t.course_id
+                          AND e.status = 'active'
+                    )))""",
+            (session_id, student_id, student_id),
+        ).fetchone()
+        if row is None:
+            raise ValueError("This session is private or outside your active courses.")
+        return {
+            "session": dict(row),
+            "messages": self._rows(
+                """SELECT message_no, role, content, created_at FROM AIMessages
+                   WHERE session_id = ? ORDER BY message_no""",
+                (session_id,),
+            ),
+            "attempts": self._rows(
+                """SELECT a.attempt_no, q.prompt, a.response, a.is_correct,
+                          a.feedback, a.submitted_at
+                   FROM QuestionAttempts AS a
+                   JOIN PracticeQuestions AS q ON q.question_id = a.question_id
+                   WHERE a.session_id = ? ORDER BY a.attempt_no""",
+                (session_id,),
+            ),
+        }
+
+    def questions(self, student_id, session_id):
+        """List a session's question bank without exposing answer keys."""
+        session = self._session(student_id, session_id, active=True)
+        self._enrollment(student_id, session["course_id"])
+        return self._rows(
+            """SELECT q.question_id, q.prompt, q.difficulty, COUNT(a.attempt_no) AS attempts
+               FROM PracticeQuestions AS q
+               LEFT JOIN QuestionAttempts AS a
+                   ON a.question_id = q.question_id AND a.session_id = ?
+               WHERE q.topic_id = ?
+               GROUP BY q.question_id, q.prompt, q.difficulty
+               ORDER BY COUNT(a.attempt_no), q.difficulty, q.question_id""",
+            (session_id, session["topic_id"]),
+        )
+
+    @staticmethod
+    def _answer_key(text):
+        text = unicodedata.normalize("NFKC", text).casefold().strip()
+        text = re.sub(r"\s+", " ", text)
+        return re.sub(r"\s*([(),+*/^=<>-])\s*", r"\1", text)
+
+    def submit_answer(self, student_id, session_id, question_id, response):
+        """Grade against a stored answer and atomically save the attempt and messages."""
+        if not isinstance(response, str) or not response.strip():
+            raise ValueError("Enter an answer before submitting.")
+        response = response.strip()
+        with self._write():
+            session = self._session(student_id, session_id, active=True)
+            self._enrollment(student_id, session["course_id"])
+            question = self.connection.execute(
+                """SELECT prompt, answer_key, explanation FROM PracticeQuestions
+                   WHERE question_id = ? AND topic_id = ?""",
+                (question_id, session["topic_id"]),
+            ).fetchone()
+            if question is None:
+                raise ValueError("Choose a question from this session's topic.")
+            correct = int(self._answer_key(response) == self._answer_key(question["answer_key"]))
+            feedback = ("Correct. " if correct else "Review this answer. ") + question["explanation"]
+            attempt_no = self.connection.execute(
+                "SELECT COALESCE(MAX(attempt_no), 0) + 1 FROM QuestionAttempts WHERE session_id = ?",
+                (session_id,),
+            ).fetchone()[0]
+            self.connection.execute(
+                """INSERT INTO QuestionAttempts
+                   (session_id, attempt_no, question_id, response, is_correct, feedback)
+                   VALUES (?, ?, ?, ?, ?, ?)""",
+                (session_id, attempt_no, question_id, response, correct, feedback),
+            )
+            message_no = self.connection.execute(
+                "SELECT COALESCE(MAX(message_no), 0) + 1 FROM AIMessages WHERE session_id = ?",
+                (session_id,),
+            ).fetchone()[0]
+            self.connection.executemany(
+                """INSERT INTO AIMessages (session_id, message_no, role, content)
+                   VALUES (?, ?, ?, ?)""",
+                [
+                    (session_id, message_no, "assistant", question["prompt"]),
+                    (session_id, message_no + 1, "student", response),
+                    (session_id, message_no + 2, "assistant",
+                     f"{feedback} Answer: {question['answer_key']}"),
+                ],
+            )
+            return {
+                "attempt_no": attempt_no,
+                "is_correct": correct,
+                "answer_key": question["answer_key"],
+                "explanation": question["explanation"],
+            }
+
+    def complete_session(self, student_id, session_id):
+        """Close an owned active session while preserving its conversation and attempts."""
+        with self._write():
+            self._session(student_id, session_id, active=True)
+            self.connection.execute(
+                """UPDATE LearningSessions SET status = 'completed',
+                          ended_at = MAX(CURRENT_TIMESTAMP, started_at)
+                   WHERE session_id = ? AND student_id = ?""",
+                (session_id, student_id),
+            )
+
+    def set_sharing(self, student_id, session_id, shared):
+        """Change visibility for a completed session owned by the current student."""
+        if not isinstance(shared, bool):
+            raise ValueError("Choose shared or private.")
+        with self._write():
+            session = self._session(student_id, session_id)
+            if session["status"] != "completed":
+                raise ValueError("Complete the session before changing its visibility.")
+            self.connection.execute(
+                "UPDATE LearningSessions SET share_status = ? WHERE session_id = ? AND student_id = ?",
+                ("shared" if shared else "private", session_id, student_id),
+            )
+
+    def progress(self, student_id):
+        """Summarize completed practice per actively enrolled topic, including zero attempts."""
+        self._student(student_id)
+        return self._rows(
+            """SELECT c.course_code, t.title AS topic, COALESCE(p.attempts, 0) AS attempts,
+                      COALESCE(p.correct_answers, 0) AS correct_answers, p.accuracy_pct,
+                      COALESCE(p.progress, 'not practiced') AS progress
+               FROM CourseEnrollments AS e
+               JOIN Courses AS c ON c.course_id = e.course_id
+               JOIN Topics AS t ON t.course_id = c.course_id
+               LEFT JOIN CompletedTopicProgress AS p
+                   ON p.student_id = e.student_id AND p.topic_id = t.topic_id
+               WHERE e.student_id = ? AND e.status = 'active'
+               ORDER BY c.course_code, t.sequence_no""",
+            (student_id,),
+        )
+
+    def leaderboard(self, student_id, course_id):
+        """Rank active enrolled students with completed practice by course accuracy."""
+        self._student(student_id)
+        self._course(course_id)
+        self._enrollment(student_id, course_id)
+        return self._rows(
+            """WITH scores AS (
+                   SELECT st.student_id, st.name, SUM(p.attempts) AS attempts,
+                          SUM(p.correct_answers) AS correct_answers
+                   FROM Students AS st
+                   JOIN CourseEnrollments AS e
+                       ON e.student_id = st.student_id AND e.status = 'active'
+                   JOIN Topics AS t ON t.course_id = e.course_id
+                   JOIN CompletedTopicProgress AS p
+                       ON p.student_id = st.student_id AND p.topic_id = t.topic_id
+                   WHERE st.active = 1 AND e.course_id = ?
+                   GROUP BY st.student_id, st.name
+               )
+               SELECT DENSE_RANK() OVER (
+                          ORDER BY 1.0 * correct_answers / attempts DESC
+                      ) AS rank,
+                      name, attempts, correct_answers,
+                      ROUND(100.0 * correct_answers / attempts, 1) AS accuracy_pct
+               FROM scores
+               ORDER BY rank, name, student_id""",
+            (course_id,),
+        )
+
+    def delete_session(self, student_id, session_id):
+        """Delete an owned private session with no forks; dependent rows cascade."""
+        with self._write():
+            session = self._session(student_id, session_id)
+            if session["share_status"] != "private":
+                raise ValueError("Make the session private before deleting it.")
+            if self.connection.execute(
+                "SELECT 1 FROM LearningSessions WHERE parent_session_id = ?",
+                (session_id,),
+            ).fetchone():
+                raise ValueError("This session has forks and must remain in the study history.")
+            self.connection.execute(
+                "DELETE FROM LearningSessions WHERE session_id = ? AND student_id = ?",
+                (session_id, student_id),
+            )
