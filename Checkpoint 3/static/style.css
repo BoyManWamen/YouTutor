@@ -174,9 +174,22 @@ h2 {
   padding:2rem 1.2rem;
 }
 
+.student-info {
+  display:grid;
+  gap:.15rem;
+}
+
 .student-name {
-  color:#5d6c78;
+  color:#233544;
+  font-weight:600;
   margin:0;
+}
+
+.student-email {
+  color:#63727e;
+  font-size:.82rem;
+  margin:0;
+  overflow-wrap:anywhere;
 }
 
 .sidebar nav {
@@ -255,6 +268,22 @@ main {
   align-items:center;
   justify-content:space-between;
   gap:1rem;
+}
+
+.topic-title-row {
+  display:flex;
+  align-items:center;
+  flex-wrap:wrap;
+  gap:.5rem;
+}
+
+.viewed-badge {
+  font-size:.75rem;
+  font-weight:600;
+  color:#256244;
+  background:#eaf5ef;
+  border-radius:999px;
+  padding:.12rem .55rem;
 }
 
 .topic-row h2 {

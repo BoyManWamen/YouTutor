@@ -59,6 +59,15 @@ function showView(name) {
   }
 }
 
+/** Format a SQLite UTC timestamp (`YYYY-MM-DD HH:MM:SS`) into a short local label. */
+function formatTime(value) {
+  if (!value) return "";
+  const iso = value.includes("T") ? value : `${value.replace(" ", "T")}Z`;
+  const parsed = new Date(iso);
+  if (Number.isNaN(parsed.getTime())) return value;
+  return parsed.toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+}
+
 /** Initialize CSRF/session state and load the student picker or course workspace. */
 async function bootstrap() {
   const result = await api("/bootstrap");
@@ -66,7 +75,7 @@ async function bootstrap() {
   state.student = result.student;
   state.gemini = result.gemini_configured;
   byId("student-select").replaceChildren(...result.students.map((student) => {
-    const option = node("option", student.name);
+    const option = node("option", `${student.name} (${student.email})`);
     option.value = student.student_id;
     return option;
   }));
@@ -74,6 +83,7 @@ async function bootstrap() {
   byId("shell").hidden = !state.student;
   if (state.student) {
     byId("student-name").textContent = state.student.name;
+    byId("student-email").textContent = state.student.email;
     byId("gemini-status").hidden = state.gemini;
     await loadCourses();
   }
@@ -102,7 +112,8 @@ async function loadTopics() {
   list.replaceChildren();
   if (!state.course) return;
   const active = state.course.enrollment === "active";
-  byId("enrollment-status").textContent = active ? "Enrolled" : state.course.enrollment;
+  const enrolledDate = state.course.enrolled_at ? ` · ${formatTime(state.course.enrolled_at)}` : "";
+  byId("enrollment-status").textContent = (active ? "Enrolled" : state.course.enrollment) + enrolledDate;
   byId("enrollment-button").textContent = active ? "Withdraw from course" : "Enroll in course";
   byId("toggle-add-topic").disabled = !active;
   if (!active) byId("add-topic-form").hidden = true;
@@ -110,7 +121,11 @@ async function loadTopics() {
   for (const topic of result.topics) {
     const row = node("div", undefined, "topic-row");
     const description = node("div");
-    description.append(node("h2", topic.title), node("p", `${topic.questions} practice questions`, "muted"));
+    const titleRow = node("div", undefined, "topic-title-row");
+    titleRow.append(node("h2", topic.title));
+    if (topic.viewed) titleRow.append(node("span", "Viewed", "viewed-badge"));
+    const countLabel = `${topic.questions} practice ${topic.questions === 1 ? "question" : "questions"}`;
+    description.append(titleRow, node("p", countLabel, "muted"));
     const start = node("button", "Start session");
     start.type = "button";
     start.disabled = !active;
@@ -167,7 +182,11 @@ async function loadSessions(shared = false) {
     const button = node("button");
     button.type = "button";
     button.append(node("strong", `${row.topic} · Session ${row.session_id}`));
-    const details = shared ? `Shared by ${row.shared_by} · ${row.forks} forks` : `${row.status} · ${row.share_status} · ${row.attempts} attempts`;
+    const forkText = row.forks ? ` · ${row.forks} ${row.forks === 1 ? "fork" : "forks"}` : "";
+    const timeText = row.started_at ? ` · ${formatTime(row.started_at)}` : "";
+    const details = shared
+      ? `Shared by ${row.shared_by} · ${row.forks} ${row.forks === 1 ? "fork" : "forks"}${timeText}`
+      : `${row.status} · ${row.share_status} · ${row.attempts} ${row.attempts === 1 ? "attempt" : "attempts"}${forkText}${timeText}`;
     button.append(node("p", details, "muted"));
     button.addEventListener("click", () => perform(() => openSession(row.session_id)));
     container.append(button);
@@ -209,8 +228,9 @@ function renderAttemptList(attempts, questionId = null, active = false) {
   for (const attempt of [...filtered].reverse()) {
     const item = node("div", undefined, "attempt");
     const head = node("div", undefined, "attempt-head");
+    const timeLabel = attempt.submitted_at ? ` · ${formatTime(attempt.submitted_at)}` : "";
     head.append(
-      node("strong", `Attempt ${attempt.attempt_no}`),
+      node("strong", `Attempt ${attempt.attempt_no}${timeLabel}`),
       node("span", attempt.is_correct ? "Correct" : "Review", `attempt-badge ${attempt.is_correct ? "correct" : "incorrect"}`)
     );
     item.append(head);
@@ -335,7 +355,11 @@ async function openSession(sessionId) {
   const active = owned && session.status === "active" && Boolean(session.enrolled);
   byId("session-meta").textContent = `${session.course_code} · Session ${session.session_id}`;
   byId("session-title").textContent = session.topic;
-  byId("session-status").textContent = `${session.status} · ${session.share_status}${session.parent_session_id ? ` · Forked from session ${session.parent_session_id}` : ""}`;
+  const sessionTimes = [
+    session.started_at ? `Started ${formatTime(session.started_at)}` : "",
+    session.ended_at ? `Ended ${formatTime(session.ended_at)}` : "",
+  ].filter(Boolean).join(" · ");
+  byId("session-status").textContent = `${session.status} · ${session.share_status}${session.parent_session_id ? ` · Forked from session ${session.parent_session_id}` : ""}${sessionTimes ? ` · ${sessionTimes}` : ""}`;
   byId("complete").hidden = !owned || session.status !== "active";
   byId("sharing").hidden = !owned || session.status !== "completed";
   byId("sharing").textContent = session.share_status === "shared" ? "Make private" : "Share session";
@@ -357,7 +381,9 @@ async function openSession(sessionId) {
     const item = node("article", undefined, `message ${message.role}`);
     const content = node("div", undefined, "content");
     renderFormattedText(content, message.content);
-    item.append(node("div", message.role === "student" ? "Student" : "Tutor", "author"), content);
+    const author = message.role === "student" ? "Student" : "Tutor";
+    const timeLabel = message.created_at ? ` · ${formatTime(message.created_at)}` : "";
+    item.append(node("div", `${author}${timeLabel}`, "author"), content);
     messages.append(item);
   }
   if (!history.messages.length) messages.append(node("p", "Ask a question about this topic, or try a practice question.", "empty"));

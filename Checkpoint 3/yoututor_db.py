@@ -104,33 +104,39 @@ class YouTutorDB:
         )
 
     def courses(self, student_id):
-        """Show every course with this student's enrollment and topic count."""
+        """Show every course with this student's enrollment, enrolled date, and topic count."""
         self._student(student_id)
         return self._rows(
             """SELECT c.course_id, c.course_code, c.title,
                       COALESCE(e.status, 'not enrolled') AS enrollment,
+                      e.enrolled_at,
                       COUNT(t.topic_id) AS topics
                FROM Courses AS c
                LEFT JOIN CourseEnrollments AS e
                    ON e.course_id = c.course_id AND e.student_id = ?
                LEFT JOIN Topics AS t ON t.course_id = c.course_id
-               GROUP BY c.course_id, c.course_code, c.title, e.status
+               GROUP BY c.course_id, c.course_code, c.title, e.status, e.enrolled_at
                ORDER BY c.course_code""",
             (student_id,),
         )
 
     def topics(self, student_id, course_id):
-        """List a course's topics and question counts before enrollment or study."""
+        """List a course's topics, question counts, and whether the student viewed each."""
         self._student(student_id)
         self._course(course_id)
         return self._rows(
-            """SELECT t.topic_id, t.title, t.sequence_no, COUNT(q.question_id) AS questions
+            """SELECT t.topic_id, t.title, t.sequence_no,
+                      COUNT(q.question_id) AS questions,
+                      EXISTS (
+                          SELECT 1 FROM TopicViews AS tv
+                          WHERE tv.student_id = ? AND tv.topic_id = t.topic_id
+                      ) AS viewed
                FROM Topics AS t
                LEFT JOIN PracticeQuestions AS q ON q.topic_id = t.topic_id
                WHERE t.course_id = ?
                GROUP BY t.topic_id, t.title, t.sequence_no
                ORDER BY t.sequence_no""",
-            (course_id,),
+            (student_id, course_id),
         )
 
     def create_topic(self, student_id, course_id, title):
@@ -186,22 +192,25 @@ class YouTutorDB:
             )
 
     def sessions(self, student_id, course_id=None):
-        """Show a student's saved sessions, optionally filtered by course."""
+        """Show a student's saved sessions with attempt and fork counts, optionally by course."""
         self._student(student_id)
         if course_id is not None:
             self._course(course_id)
         return self._rows(
             """SELECT s.session_id, c.course_id, c.course_code, c.title AS course_title,
                       t.title AS topic, s.status, s.share_status, s.parent_session_id,
-                      s.started_at, COUNT(a.attempt_no) AS attempts
+                      s.started_at, s.ended_at,
+                      COUNT(DISTINCT a.attempt_no) AS attempts,
+                      COUNT(DISTINCT f.session_id) AS forks
                FROM LearningSessions AS s
                JOIN Topics AS t ON t.topic_id = s.topic_id
                JOIN Courses AS c ON c.course_id = t.course_id
                LEFT JOIN QuestionAttempts AS a ON a.session_id = s.session_id
+               LEFT JOIN LearningSessions AS f ON f.parent_session_id = s.session_id
                WHERE s.student_id = ?
                  AND (? IS NULL OR c.course_id = ?)
                GROUP BY s.session_id, c.course_id, c.course_code, c.title, t.title,
-                        s.status, s.share_status, s.parent_session_id, s.started_at
+                        s.status, s.share_status, s.parent_session_id, s.started_at, s.ended_at
                ORDER BY c.course_code, s.started_at DESC, s.session_id DESC""",
             (student_id, course_id, course_id),
         )
