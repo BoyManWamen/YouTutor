@@ -16,11 +16,11 @@ class GeminiTutor:
 
     def __init__(self):
         self.key = os.environ.get("GEMINI_API_KEY", "").strip()
-        self.model = os.environ.get("GEMINI_MODEL", "gemini-3.8-flash").strip()
+        self.model = os.environ.get("GEMINI_MODEL", "").strip() or "gemini-3.5-flash-lite"
 
     @property
     def configured(self):
-        return bool(self.key) and self.key != "YOUR_GEMINI_API_KEY"
+        return bool(self.key) and self.key not in ("YOUR_GEMINI_API_KEY", "your-real-api-key")
 
     def _generate(self, contents, instruction, schema=None):
         if not self.configured:

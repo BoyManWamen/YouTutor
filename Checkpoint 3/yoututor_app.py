@@ -8,6 +8,7 @@ GEMINI_MODEL selects a different supported model. Open http://127.0.0.1:5000.
 
 import argparse
 import hmac
+import os
 from pathlib import Path
 import secrets
 import sqlite3
@@ -19,8 +20,30 @@ from gemini_tutor import GeminiError, GeminiTutor
 from yoututor_db import SessionChangedError, YouTutorDB
 
 
+def _load_dotenv(path=None):
+    """Load key=value pairs from a local .env file without overriding set env vars."""
+    env_path = Path(path) if path else Path(__file__).with_name(".env")
+    if not env_path.is_file():
+        return
+    for raw_line in env_path.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        if line.startswith("export "):
+            line = line[7:].lstrip()
+        key, value = line.split("=", 1)
+        key = key.strip()
+        value = value.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in ("'", '"'):
+            value = value[1:-1]
+        if key and os.environ.get(key, "") in ("", "YOUR_GEMINI_API_KEY", "your-real-api-key"):
+            os.environ[key] = value
+
+
 def create_app(database=None, tutor=None):
     """Create a local web app with a separate SQLite connection for each request."""
+    if tutor is None:
+        _load_dotenv()
     app = Flask(__name__)
     app.config.update(
         SECRET_KEY=secrets.token_hex(32),
