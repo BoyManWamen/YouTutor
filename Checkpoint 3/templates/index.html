@@ -84,7 +84,8 @@
                   <div id="question-meta" class="question-meta"></div>
                   <div id="question-prompt" class="question-prompt"></div>
                 </div>
-                <label for="response">Your answer</label>
+                <div id="choice-list" class="choice-list" role="radiogroup" aria-label="Answer choices" hidden></div>
+                <label id="response-label" for="response">Your answer</label>
                 <textarea id="response" rows="4" maxlength="4000" required placeholder="Type your answer..."></textarea>
                 <div class="practice-actions">
                   <button id="submit-answer" class="primary" type="submit">Submit answer</button>

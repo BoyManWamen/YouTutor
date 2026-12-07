@@ -616,6 +616,46 @@ main {
   gap:.5rem;
 }
 
+.choice-list {
+  display:grid;
+  gap:.45rem;
+}
+
+.choice-option {
+  display:flex;
+  align-items:center;
+  gap:.6rem;
+  padding:.55rem .75rem;
+  border:1px solid #c7d0d8;
+  border-radius:8px;
+  background:#fff;
+  cursor:pointer;
+  font-weight:400;
+}
+
+.choice-option:hover {
+  background:#f3f7fa;
+}
+
+.choice-option:has(input:checked) {
+  border-color:#235879;
+  background:#edf4fa;
+}
+
+.choice-option input {
+  margin:0;
+  accent-color:#235879;
+}
+
+.choice-label {
+  flex:1;
+  min-width:0;
+}
+
+.choice-label .md-p {
+  margin:0;
+}
+
 .practice-actions button[type=submit] {
   flex:1;
 }

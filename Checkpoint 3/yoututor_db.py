@@ -342,11 +342,50 @@ class YouTutorDB:
             ),
         }
 
+    _QUESTION_CHOICES = {
+        6: [
+            {"value": "0", "label": "0"},
+            {"value": "1", "label": "1"},
+            {"value": "2", "label": "2"},
+            {"value": "3", "label": "3"},
+        ],
+        10: [
+            {"value": "0", "label": "0"},
+            {"value": "1", "label": "1"},
+            {"value": "n", "label": "$n$"},
+            {"value": "Undefined", "label": "Undefined"},
+        ],
+        11: [
+            {"value": "2", "label": "2"},
+            {"value": "3", "label": "3"},
+            {"value": "4", "label": "4"},
+            {"value": "6", "label": "6"},
+        ],
+        14: [
+            {"value": "0", "label": "0"},
+            {"value": "2", "label": "2"},
+            {"value": "4", "label": "4"},
+            {"value": "Does not exist", "label": "Does not exist"},
+        ],
+        16: [
+            {"value": "x^2", "label": "$x^2$"},
+            {"value": "3x", "label": "$3x$"},
+            {"value": "3x^2", "label": "$3x^2$"},
+            {"value": "3x^3", "label": "$3x^3$"},
+        ],
+        17: [
+            {"value": "4(2x + 1)^3", "label": "$4(2x + 1)^3$"},
+            {"value": "8(2x + 1)^3", "label": "$8(2x + 1)^3$"},
+            {"value": "8(2x + 1)^4", "label": "$8(2x + 1)^4$"},
+            {"value": "2(2x + 1)^3", "label": "$2(2x + 1)^3$"},
+        ],
+    }
+
     def questions(self, student_id, session_id):
         """List a session's question bank with attempt counts without exposing answer keys."""
         session = self._session(student_id, session_id, active=True)
         self._enrollment(student_id, session["course_id"])
-        return self._rows(
+        rows = self._rows(
             """SELECT q.question_id, q.prompt, q.difficulty,
                       COUNT(a.attempt_no) AS attempts,
                       COALESCE(MAX(a.is_correct), 0) AS solved
@@ -358,6 +397,9 @@ class YouTutorDB:
                ORDER BY q.difficulty, q.question_id""",
             (session_id, session["topic_id"]),
         )
+        for row in rows:
+            row["choices"] = self._QUESTION_CHOICES.get(row["question_id"])
+        return rows
 
     @staticmethod
     def _answer_key(text):

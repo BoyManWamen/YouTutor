@@ -306,6 +306,11 @@ async function openSession(sessionId) {
 
 function showQuestion() {
   const question = state.questions.find((item) => item.question_id === state.questionId);
+  const choiceList = byId("choice-list");
+  const responseLabel = byId("response-label");
+  const responseBox = byId("response");
+  choiceList.replaceChildren();
+
   if (question) {
     const status = question.solved
       ? "Solved"
@@ -314,10 +319,38 @@ function showQuestion() {
         : `${question.attempts} ${question.attempts === 1 ? "attempt" : "attempts"}`;
     byId("question-meta").textContent = `Level ${question.difficulty} · ${status}`;
     renderFormattedText(byId("question-prompt"), question.prompt);
+
+    const choices = Array.isArray(question.choices) ? question.choices : null;
+    if (choices && choices.length) {
+      choiceList.hidden = false;
+      responseLabel.hidden = true;
+      responseBox.hidden = true;
+      responseBox.required = false;
+      responseBox.disabled = true;
+      choices.forEach((choice, index) => {
+        const label = node("label", undefined, "choice-option");
+        const radio = document.createElement("input");
+        radio.type = "radio";
+        radio.name = "practice-choice";
+        radio.value = choice.value;
+        radio.required = index === 0;
+        const text = node("span", undefined, "choice-label");
+        renderFormattedText(text, choice.label);
+        label.append(radio, text);
+        choiceList.append(label);
+      });
+      return;
+    }
   } else {
     byId("question-meta").textContent = "";
     byId("question-prompt").textContent = "No practice questions are available for this topic.";
   }
+
+  choiceList.hidden = true;
+  responseLabel.hidden = false;
+  responseBox.hidden = false;
+  responseBox.required = Boolean(question);
+  responseBox.disabled = !question;
 }
 
 async function loadProgress() {
@@ -399,10 +432,17 @@ byId("chat-form").addEventListener("submit", (event) => {
 byId("practice-form").addEventListener("submit", (event) => {
   event.preventDefault();
   perform(async () => {
+    const question = state.questions.find((item) => item.question_id === state.questionId);
+    const selected = byId("choice-list").querySelector("input[name='practice-choice']:checked");
+    const responseText = question && question.choices ? (selected ? selected.value : "") : byId("response").value;
+    if (!responseText.trim()) {
+      notify("Choose or enter an answer before submitting.", true);
+      return;
+    }
     notify(state.gemini ? "Gemini is reviewing your answer…" : "Checking your answer…");
     const id = state.session.session.session_id;
     const result = await api(`/sessions/${id}/attempts`, "POST", {
-      question_id: state.questionId, response: byId("response").value,
+      question_id: state.questionId, response: responseText,
       expected_message_no: messageVersion(),
     });
     byId("response").value = "";
