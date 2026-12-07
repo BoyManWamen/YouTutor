@@ -7,6 +7,10 @@ import sqlite3
 import unicodedata
 
 
+class SessionChangedError(ValueError):
+    """The session changed while an AI response was being generated."""
+
+
 class YouTutorDB:
     """Read study history and save each user action in an atomic transaction."""
 
@@ -191,7 +195,7 @@ class YouTutorDB:
         )
 
     def start_session(self, student_id, topic_id, parent_session_id=None):
-        """Start a private session; the trigger validates enrollment and fork source."""
+        """Start a private session and copy a shared source's conversation when forking."""
         with self._write():
             self._student(student_id)
             topic = self.connection.execute(
@@ -205,13 +209,27 @@ class YouTutorDB:
                    VALUES (?, ?, ?)""",
                 (student_id, topic_id, parent_session_id),
             )
-            return cursor.lastrowid
+            session_id = cursor.lastrowid
+            if parent_session_id is not None:
+                self.connection.execute(
+                    """INSERT INTO AIMessages (session_id, message_no, role, content)
+                       SELECT ?, message_no, role, content FROM AIMessages
+                       WHERE session_id = ? ORDER BY message_no""",
+                    (session_id, parent_session_id),
+                )
+            return session_id
 
     def conversation(self, student_id, session_id):
         """Read an owned session or a shared session in an actively enrolled course."""
         self._student(student_id)
         row = self.connection.execute(
-            """SELECT s.*, t.title AS topic, c.course_code, st.name AS student_name
+            """SELECT s.*, t.title AS topic, c.course_code, st.name AS student_name,
+                      EXISTS (
+                          SELECT 1 FROM CourseEnrollments AS own_enrollment
+                          WHERE own_enrollment.student_id = s.student_id
+                            AND own_enrollment.course_id = t.course_id
+                            AND own_enrollment.status = 'active'
+                      ) AS enrolled
                FROM LearningSessions AS s
                JOIN Topics AS t ON t.topic_id = s.topic_id
                JOIN Courses AS c ON c.course_id = t.course_id
@@ -265,14 +283,65 @@ class YouTutorDB:
         text = re.sub(r"\s+", " ", text)
         return re.sub(r"\s*([(),+*/^=<>-])\s*", r"\1", text)
 
-    def submit_answer(self, student_id, session_id, question_id, response):
-        """Grade against a stored answer and atomically save the attempt and messages."""
-        if not isinstance(response, str) or not response.strip():
-            raise ValueError("Enter an answer before submitting.")
-        response = response.strip()
+    def _check_message_version(self, session_id, expected_message_no):
+        current = self.connection.execute(
+            "SELECT COALESCE(MAX(message_no), 0) FROM AIMessages WHERE session_id = ?",
+            (session_id,),
+        ).fetchone()[0]
+        if expected_message_no is not None and expected_message_no != current:
+            raise SessionChangedError("This conversation changed. Reload it before sending again.")
+        return current
+
+    def tutor_context(self, student_id, session_id):
+        """Load an owned active session and its conversation for a Gemini request."""
+        session = self._session(student_id, session_id, active=True)
+        self._enrollment(student_id, session["course_id"])
+        return self.conversation(student_id, session_id)
+
+    def save_exchange(self, student_id, session_id, prompt, reply, expected_message_no):
+        """Save both chat messages only if the session still matches the request."""
+        if not prompt.strip() or not reply.strip():
+            raise ValueError("A chat exchange needs a question and a response.")
         with self._write():
             session = self._session(student_id, session_id, active=True)
             self._enrollment(student_id, session["course_id"])
+            number = self._check_message_version(session_id, expected_message_no)
+            self.connection.executemany(
+                """INSERT INTO AIMessages (session_id, message_no, role, content)
+                   VALUES (?, ?, ?, ?)""",
+                [(session_id, number + 1, "student", prompt),
+                 (session_id, number + 2, "assistant", reply)],
+            )
+
+    def practice_question(self, student_id, session_id, question_id):
+        """Read a question and its answer key on the server for practice grading."""
+        session = self._session(student_id, session_id, active=True)
+        self._enrollment(student_id, session["course_id"])
+        question = self.connection.execute(
+            """SELECT question_id, prompt, answer_key, explanation FROM PracticeQuestions
+               WHERE question_id = ? AND topic_id = ?""",
+            (question_id, session["topic_id"]),
+        ).fetchone()
+        if question is None:
+            raise ValueError("Choose a question from this session's topic.")
+        return dict(question)
+
+    def submit_answer(self, student_id, session_id, question_id, response,
+                      assessment=None, expected_message_no=None):
+        """Atomically save a graded answer and its conversation messages."""
+        if not isinstance(response, str) or not response.strip():
+            raise ValueError("Enter an answer before submitting.")
+        response = response.strip()
+        if assessment is not None:
+            if (not isinstance(assessment, dict)
+                    or type(assessment.get("is_correct")) is not bool
+                    or not isinstance(assessment.get("feedback"), str)
+                    or not assessment["feedback"].strip()):
+                raise ValueError("The practice assessment is incomplete.")
+        with self._write():
+            session = self._session(student_id, session_id, active=True)
+            self._enrollment(student_id, session["course_id"])
+            self._check_message_version(session_id, expected_message_no)
             question = self.connection.execute(
                 """SELECT prompt, answer_key, explanation FROM PracticeQuestions
                    WHERE question_id = ? AND topic_id = ?""",
@@ -282,6 +351,9 @@ class YouTutorDB:
                 raise ValueError("Choose a question from this session's topic.")
             correct = int(self._answer_key(response) == self._answer_key(question["answer_key"]))
             feedback = ("Correct. " if correct else "Review this answer. ") + question["explanation"]
+            if assessment is not None:
+                correct = int(assessment["is_correct"])
+                feedback = assessment["feedback"].strip()
             attempt_no = self.connection.execute(
                 "SELECT COALESCE(MAX(attempt_no), 0) + 1 FROM QuestionAttempts WHERE session_id = ?",
                 (session_id,),
@@ -311,6 +383,7 @@ class YouTutorDB:
                 "is_correct": correct,
                 "answer_key": question["answer_key"],
                 "explanation": question["explanation"],
+                "feedback": feedback,
             }
 
     def complete_session(self, student_id, session_id):
@@ -332,6 +405,11 @@ class YouTutorDB:
             session = self._session(student_id, session_id)
             if session["status"] != "completed":
                 raise ValueError("Complete the session before changing its visibility.")
+            if not shared and self.connection.execute(
+                "SELECT 1 FROM LearningSessions WHERE parent_session_id = ? LIMIT 1",
+                (session_id,),
+            ).fetchone():
+                raise ValueError("A session with forks must remain shared.")
             self.connection.execute(
                 "UPDATE LearningSessions SET share_status = ? WHERE session_id = ? AND student_id = ?",
                 ("shared" if shared else "private", session_id, student_id),

@@ -119,6 +119,26 @@ RETURNING session_id, student_id, topic_id, parent_session_id;
 
 .parameter set :session_id "(SELECT last_insert_rowid())"
 
+-- Copy the shared source's conversation into the new private fork.
+INSERT INTO AIMessages (session_id, message_no, role, content)
+SELECT :session_id, message_no, role, content
+FROM AIMessages
+WHERE session_id = :source_id
+ORDER BY message_no;
+
+-- Save a tutoring question and its returned Gemini response together.
+WITH next_message AS (
+    SELECT COALESCE(MAX(message_no), 0) AS base
+    FROM AIMessages WHERE session_id = :session_id
+), new_messages(step, role, content) AS (
+    VALUES (1, 'student', 'How does an inner join work?'),
+           (2, 'assistant', 'An inner join keeps matching rows from both tables.')
+)
+INSERT INTO AIMessages (session_id, message_no, role, content)
+SELECT :session_id, next_message.base + new_messages.step, role, content
+FROM next_message CROSS JOIN new_messages
+ORDER BY new_messages.step;
+
 -- List the session's practice questions while keeping answer keys hidden.
 SELECT q.question_id, q.prompt, q.difficulty, COUNT(a.attempt_no) AS attempts
 FROM PracticeQuestions AS q
@@ -137,12 +157,18 @@ FROM QuestionAttempts
 WHERE session_id = :session_id;
 
 -- Save the prompt, response, and feedback in the conversation.
+WITH next_message AS (
+    SELECT COALESCE(MAX(message_no), 0) AS base
+    FROM AIMessages WHERE session_id = :session_id
+), new_messages(step, role, content) AS (
+    VALUES (1, 'assistant', (SELECT prompt FROM PracticeQuestions WHERE question_id = :question_id)),
+           (2, 'student', :response),
+           (3, 'assistant', :feedback)
+)
 INSERT INTO AIMessages (session_id, message_no, role, content)
-VALUES
-    (:session_id, 1, 'assistant',
-     (SELECT prompt FROM PracticeQuestions WHERE question_id = :question_id)),
-    (:session_id, 2, 'student', :response),
-    (:session_id, 3, 'assistant', :feedback);
+SELECT :session_id, next_message.base + new_messages.step, role, content
+FROM next_message CROSS JOIN new_messages
+ORDER BY new_messages.step;
 
 -- Display the selected session's messages in conversation order.
 SELECT message_no, role, content, created_at
@@ -196,7 +222,11 @@ ORDER BY rank, name, student_id;
 -- Make the completed session private before deleting it.
 UPDATE LearningSessions
 SET share_status = 'private'
-WHERE session_id = :session_id AND student_id = :student_id;
+WHERE session_id = :session_id AND student_id = :student_id AND status = 'completed'
+  AND NOT EXISTS (
+      SELECT 1 FROM LearningSessions AS child
+      WHERE child.parent_session_id = :session_id
+  );
 
 -- Delete the private session only if no other session branches from it.
 DELETE FROM LearningSessions
