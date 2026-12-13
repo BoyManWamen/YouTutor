@@ -555,9 +555,7 @@ async function loadProgress() {
 byId("student-form").addEventListener("submit", (event) => {
   event.preventDefault();
   perform(async () => {
-    const studentId = Number(byId("student-select").value);
-    state.csrf = (await api("/bootstrap")).csrf;
-    await api("/student", "POST", { student_id: studentId });
+    await api("/student", "POST", { student_id: Number(byId("student-select").value) });
     state.course = null;
     await bootstrap();
   });
@@ -755,7 +753,6 @@ byId("confirm-delete").addEventListener("click", () => perform(async () => {
   await loadSessions();
 }));
 byId("exit").addEventListener("click", () => perform(async () => {
-  state.csrf = (await api("/bootstrap")).csrf;
   await api("/exit", "POST", {});
   state.session = null;
   await bootstrap();
